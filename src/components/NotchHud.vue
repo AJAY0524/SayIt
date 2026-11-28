@@ -34,15 +34,17 @@ const props = defineProps<{
   promptModeLabel: string;
   modeSwitchLabel: string;
   isEditMode: boolean;
-  /** 輸入目標已換、尚未貼上：顯示「貼回原位置」按鈕（fork 自訂） */
-  canPasteBack: boolean;
+  /** 輸入目標已換：成功列旁顯示「複製」按鈕（fork 自訂） */
+  canCopy: boolean;
+  /** 「複製」按鈕已按過：改顯示「已複製」 */
+  isCopied: boolean;
   pastedCharacterCount: number;
   isRetryInRecordsHintVisible: boolean;
 }>();
 
 defineEmits<{
   retry: [];
-  pasteBack: [];
+  copy: [];
   cancel: [];
 }>();
 
@@ -109,14 +111,14 @@ const processingLabel = computed(() => {
   return "";
 });
 
-const hasPasteBackRow = computed(
-  () => visualMode.value === "success" && props.canPasteBack,
+const hasCopyRow = computed(
+  () => visualMode.value === "success" && props.canCopy,
 );
 
 const isExpandedMode = computed(
   () =>
     hasErrorMessage.value ||
-    hasPasteBackRow.value ||
+    hasCopyRow.value ||
     visualMode.value === "learned" ||
     visualMode.value === "success" ||
     visualMode.value === "mode-switch" ||
@@ -447,7 +449,7 @@ onUnmounted(() => {
               />
             </div>
             <svg
-              v-if="visualMode === 'success' && !props.canPasteBack"
+              v-if="visualMode === 'success' && !props.canCopy"
               class="checkmark-svg"
               width="18"
               height="18"
@@ -519,7 +521,7 @@ onUnmounted(() => {
       <div v-else-if="visualMode === 'mode-switch'" class="status-row">
         <span class="status-label mode-switch-label" data-testid="hud-mode-switch-label">{{ props.modeSwitchLabel }}</span>
       </div>
-      <div v-else-if="visualMode === 'success' && !hasPasteBackRow" class="status-row">
+      <div v-else-if="visualMode === 'success' && !hasCopyRow" class="status-row">
         <span class="status-label" data-testid="hud-success-label">
           <span class="hud-mark" aria-hidden="true">言</span>
           {{ t('voiceFlow.hud.pasted', { count: props.pastedCharacterCount }) }}
@@ -530,13 +532,15 @@ onUnmounted(() => {
         <span class="error-message">{{ displayedErrorMessage }}</span>
       </div>
 
-      <div v-if="hasPasteBackRow" class="paste-back-row">
-        <span class="paste-back-message">{{ props.message }}</span>
+      <div v-if="hasCopyRow" class="copy-row">
+        <span class="copy-message">{{ props.message }}</span>
         <span
-          class="paste-back-action"
+          class="copy-action"
+          :class="{ 'is-copied': props.isCopied }"
           role="button"
-          @click.stop="$emit('pasteBack')"
-        >{{ t('voiceFlow.pasteBack') }}</span>
+          data-testid="hud-copy-button"
+          @click.stop="$emit('copy')"
+        >{{ props.isCopied ? t('voiceFlow.copied') : t('voiceFlow.copy') }}</span>
       </div>
     </div>
   </div>
@@ -939,7 +943,7 @@ html.dark .notch-hud .prompt-mode-badge { background: rgba(255, 255, 255, 0.2); 
 }
 
 /* ---- Retry Icon ---- */
-.paste-back-row {
+.copy-row {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -948,7 +952,7 @@ html.dark .notch-hud .prompt-mode-badge { background: rgba(255, 255, 255, 0.2); 
   animation: errorMessageFadeIn 0.3s ease-out 0.2s both;
 }
 
-.paste-back-message {
+.copy-message {
   color: var(--notch-edit-fg);
   font-size: 12px;
   font-weight: 500;
@@ -957,7 +961,7 @@ html.dark .notch-hud .prompt-mode-badge { background: rgba(255, 255, 255, 0.2); 
   text-overflow: ellipsis;
 }
 
-.paste-back-action {
+.copy-action {
   flex-shrink: 0;
   color: var(--notch-edit-fg);
   background: var(--notch-edit-bg);
@@ -969,8 +973,13 @@ html.dark .notch-hud .prompt-mode-badge { background: rgba(255, 255, 255, 0.2); 
   cursor: pointer;
 }
 
-.paste-back-action:hover {
+.copy-action:hover {
   filter: brightness(1.15);
+}
+
+.copy-action.is-copied {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .cancel-recording {
@@ -1033,7 +1042,7 @@ html.dark .notch-hud .prompt-mode-badge { background: rgba(255, 255, 255, 0.2); 
 /* ---- Collapsing: 內容淡出 ---- */
 .notch-collapsing .notch-content,
 .notch-collapsing .error-message-row,
-.notch-collapsing .paste-back-row,
+.notch-collapsing .copy-row,
 .notch-collapsing .learned-terms-row {
   opacity: 0;
   transition: opacity 0.15s ease;

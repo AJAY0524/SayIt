@@ -102,8 +102,8 @@ function handleRetry() {
   void voiceFlowStore.handleRetryTranscription();
 }
 
-function handlePasteBack() {
-  void voiceFlowStore.handlePasteBack();
+function handleCopyFallback() {
+  void voiceFlowStore.handleCopyFallback();
 }
 
 function handleCancelRecording() {
@@ -129,9 +129,10 @@ onUnmounted(() => {
       :prompt-mode-label="promptModeLabel"
       :mode-switch-label="voiceFlowStore.modeSwitchLabel"
       :is-edit-mode="voiceFlowStore.isEditMode"
-      :can-paste-back="voiceFlowStore.canPasteBack"
+      :can-copy="voiceFlowStore.canCopyFallback"
+      :is-copied="voiceFlowStore.isCopyFallbackCopied"
       @retry="handleRetry"
-      @paste-back="handlePasteBack"
+      @copy="handleCopyFallback"
       @cancel="handleCancelRecording"
     />
   </div>

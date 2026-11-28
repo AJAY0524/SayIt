@@ -386,9 +386,10 @@
     "cancelled": "Cancelled",
     "modeSwitched": "Switched to {mode} mode",
     "commandMode": "Command",
-    "targetChanged": "Input target changed — not pasted",
-    "pasteBack": "Paste back",
-    "pasteBackFailed": "Couldn't return to the original field. Copy it from the Recent list in the menu bar",
+    "pastedBack": "Pasted back to original field",
+    "pasteBackUnavailable": "Couldn't paste back",
+    "copy": "Copy",
+    "copied": "Copied",
     "cancelRecording": "Cancel recording",
     "hud": {
       "transcribing": "Transcribing",

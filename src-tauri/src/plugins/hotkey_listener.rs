@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -772,6 +772,8 @@ fn start_event_tap<R: Runtime>(app_handle: AppHandle<R>, state: HotkeyListenerSt
         log::info!("[hotkey-listener] Creating CGEventTap on thread...");
 
         let app_handle_error = app_handle.clone();
+        let app_handle_escape = app_handle.clone();
+        let state_escape = state.clone();
 
         let tap_result = CGEventTap::new(
             CGEventTapLocation::Session,
@@ -971,6 +973,79 @@ fn start_event_tap<R: Runtime>(app_handle: AppHandle<R>, state: HotkeyListenerSt
                     let current_run_loop = CFRunLoop::get_current();
                     current_run_loop.add_source(&loop_source, kCFRunLoopCommonModes);
                     tap.enable();
+
+                    // 第二個「主動式」tap 只處理單獨的 ESC：辨識流程中吃掉它，不傳給前景 App。
+                    // 它排在主 tap 之前，吃掉的 ESC 主 tap 看不到，所以這裡自己送 escape:pressed。
+                    // 建不起來或被系統停用時 ESC 照舊傳給前景 App（失敗時放行），不影響錄音。
+                    let escape_swallowed_down = AtomicBool::new(false);
+                    let escape_tap = CGEventTap::new(
+                        CGEventTapLocation::Session,
+                        CGEventTapPlacement::HeadInsertEventTap,
+                        CGEventTapOptions::Default,
+                        vec![CGEventType::KeyDown, CGEventType::KeyUp],
+                        move |_proxy, event_type, event| {
+                            if !matches!(event_type, CGEventType::KeyDown | CGEventType::KeyUp) {
+                                return None;
+                            }
+                            let keycode = event.get_integer_value_field(
+                                core_graphics::event::EventField::KEYBOARD_EVENT_KEYCODE,
+                            ) as u16;
+                            if keycode != macos_keycodes::ESCAPE {
+                                return None;
+                            }
+                            if matches!(event_type, CGEventType::KeyUp) {
+                                // 只吃掉「被吃掉的那次按下」對應的放開，避免前景 App 收到孤立的 keyup
+                                if escape_swallowed_down.swap(false, Ordering::SeqCst) {
+                                    event.set_type(CGEventType::Null);
+                                }
+                                return None;
+                            }
+                            let flags = event.get_flags();
+                            let has_modifier = flags.contains(CGEventFlags::CGEventFlagCommand)
+                                || flags.contains(CGEventFlags::CGEventFlagControl)
+                                || flags.contains(CGEventFlags::CGEventFlagAlternate);
+                            // 設定頁錄製熱鍵時 ESC 要留給錄製流程（回報 esc_reserved），不攔
+                            let is_hotkey_recording = state_escape
+                                .shared
+                                .try_lock()
+                                .map(|shared| shared.recording.is_active)
+                                .unwrap_or(false);
+                            if has_modifier || is_hotkey_recording || !escape_capture_active() {
+                                escape_swallowed_down.store(false, Ordering::SeqCst);
+                                return None;
+                            }
+                            escape_swallowed_down.store(true, Ordering::SeqCst);
+                            let is_auto_repeat = event.get_integer_value_field(
+                                core_graphics::event::EventField::KEYBOARD_EVENT_AUTOREPEAT,
+                            ) != 0;
+                            if !is_auto_repeat {
+                                if let Ok(mut shared) = state_escape.shared.lock() {
+                                    shared.double_tap.clear();
+                                }
+                                let _ = app_handle_escape.emit("escape:pressed", ());
+                            }
+                            event.set_type(CGEventType::Null);
+                            None
+                        },
+                    );
+                    let _escape_tap_guard = match escape_tap {
+                        Ok(escape_tap) => {
+                            if let Ok(escape_source) = escape_tap.mach_port.create_runloop_source(0)
+                            {
+                                current_run_loop.add_source(&escape_source, kCFRunLoopCommonModes);
+                                escape_tap.enable();
+                                log::info!("[hotkey-listener] ESC capture tap created");
+                            }
+                            Some(escape_tap)
+                        }
+                        Err(()) => {
+                            log::warn!(
+                                "[hotkey-listener] ESC capture tap could not be created; ESC will pass through"
+                            );
+                            None
+                        }
+                    };
+
                     if let Ok(mut guard) = run_loop_ref.lock() {
                         *guard = Some(current_run_loop);
                     }
@@ -1008,6 +1083,40 @@ fn stop_existing_event_tap(run_loop_ref: &Arc<Mutex<Option<core_foundation::runl
             log::info!("[hotkey-listener] Stopped existing CFRunLoop");
         }
     }
+}
+
+// ========== ESC 攔截 ==========
+//
+// 辨識流程進行中（錄音、轉錄、整理）由前端開啟：單獨按下的 ESC 只交給 SayIt 取消流程，
+// 不再傳給前景 App，避免使用者為了取消辨識，順手關掉前景 App 的對話框、全螢幕或 Claude 的任務。
+// 值是開啟當下的毫秒時間戳，0 表示關閉；超過 `ESCAPE_CAPTURE_MAX_MS` 自動失效，
+// 前端當掉沒來得及關閉時，ESC 不會一直被吃掉。
+static ESCAPE_CAPTURE_SINCE_MS: AtomicU64 = AtomicU64::new(0);
+const ESCAPE_CAPTURE_MAX_MS: u64 = 10 * 60 * 1000;
+
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn escape_capture_active_at(since_ms: u64, now_ms: u64) -> bool {
+    since_ms != 0 && now_ms.saturating_sub(since_ms) < ESCAPE_CAPTURE_MAX_MS
+}
+
+#[allow(dead_code)] // 攔截只在 macOS／Windows 的鍵盤 hook 使用
+fn escape_capture_active() -> bool {
+    escape_capture_active_at(
+        ESCAPE_CAPTURE_SINCE_MS.load(Ordering::SeqCst),
+        now_epoch_ms(),
+    )
+}
+
+#[tauri::command]
+pub fn set_escape_capture(enabled: bool) {
+    let value = if enabled { now_epoch_ms().max(1) } else { 0 };
+    ESCAPE_CAPTURE_SINCE_MS.store(value, Ordering::SeqCst);
 }
 
 #[tauri::command]
@@ -1092,6 +1201,9 @@ mod windows_hook {
     }
 
     static CONTEXT: OnceLock<HookContext> = OnceLock::new();
+    /// 上一次 ESC 按下是否被攔截（`set_escape_capture`），用來配對吃掉它的放開
+    static ESC_DOWN_SWALLOWED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
 
     /// gh-30：錄製中的一般鍵（非修飾鍵）處理：ESC 拒絕、其他鍵以目前 held 擷取。
     /// 修飾鍵轉移已在 `hook_proc` 第一把鎖內消費；不再讀 `GetKeyState`
@@ -1274,12 +1386,31 @@ mod windows_hook {
                         return CallNextHookEx(None, n_code, w_param, l_param);
                     }
 
+                    // 吃掉被攔截那次 ESC 對應的放開，避免前景程式收到孤立的 keyup
+                    if kbd.vkCode == VK_ESCAPE
+                        && is_key_up
+                        && ESC_DOWN_SWALLOWED.swap(false, std::sync::atomic::Ordering::SeqCst)
+                    {
+                        return windows::Win32::Foundation::LRESULT(1);
+                    }
+
                     // ESC key: clear double-tap state, emit escape
                     if kbd.vkCode == VK_ESCAPE && is_key_down {
                         if let Ok(mut shared) = ctx.shared.try_lock() {
                             shared.double_tap.clear();
                         }
                         (ctx.escape_handler)();
+                        // 辨識流程進行中：單獨的 ESC 只給 SayIt，不傳給前景程式（帶修飾鍵時照舊放行）
+                        let has_modifier = ctx
+                            .shared
+                            .try_lock()
+                            .map(|shared| !shared.held_modifier_keys.is_empty())
+                            .unwrap_or(false);
+                        if !has_modifier && escape_capture_active() {
+                            ESC_DOWN_SWALLOWED.store(true, std::sync::atomic::Ordering::SeqCst);
+                            return windows::Win32::Foundation::LRESULT(1);
+                        }
+                        ESC_DOWN_SWALLOWED.store(false, std::sync::atomic::Ordering::SeqCst);
                         return CallNextHookEx(None, n_code, w_param, l_param);
                     }
 
@@ -1567,6 +1698,23 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
+    #[test]
+    fn test_escape_capture_window() {
+        // 0＝關閉；開啟後在上限內有效、超過就自動失效（前端當掉也不會一直吃 ESC）
+        assert!(!escape_capture_active_at(0, 5_000));
+        assert!(escape_capture_active_at(1_000, 1_001));
+        assert!(escape_capture_active_at(
+            1_000,
+            1_000 + ESCAPE_CAPTURE_MAX_MS - 1
+        ));
+        assert!(!escape_capture_active_at(
+            1_000,
+            1_000 + ESCAPE_CAPTURE_MAX_MS
+        ));
+        // 系統時鐘倒退不會 underflow
+        assert!(escape_capture_active_at(5_000, 4_000));
+    }
+
     #[test]
     fn test_escape_keycode_macos() {
         assert_eq!(macos_keycodes::ESCAPE, 53);

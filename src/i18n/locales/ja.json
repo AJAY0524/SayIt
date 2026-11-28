@@ -386,9 +386,10 @@
     "cancelled": "キャンセル",
     "modeSwitched": "{mode}モードに切り替えました",
     "commandMode": "コマンド",
-    "targetChanged": "入力先が変わったため未貼り付け",
-    "pasteBack": "元の場所に貼る",
-    "pasteBackFailed": "元の場所に戻れません。メニューバーの「最近の発言」からコピーしてください",
+    "pastedBack": "元の場所に貼り付けました",
+    "pasteBackUnavailable": "元の場所に貼り戻せません",
+    "copy": "コピー",
+    "copied": "コピー済み",
     "cancelRecording": "録音をキャンセル",
     "hud": {
       "transcribing": "文字起こし中",
