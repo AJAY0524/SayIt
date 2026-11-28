@@ -386,9 +386,10 @@
     "cancelled": "已取消",
     "modeSwitched": "已切换至{mode}模式",
     "commandMode": "指令",
-    "targetChanged": "输入位置已改变，尚未粘贴",
-    "pasteBack": "贴回原位置",
-    "pasteBackFailed": "无法切回原位置，可从菜单栏「最近说的话」复制",
+    "pastedBack": "已贴回原处",
+    "pasteBackUnavailable": "无法切回原位置，尚未粘贴",
+    "copy": "复制",
+    "copied": "已复制",
     "cancelRecording": "取消录音",
     "hud": {
       "transcribing": "转录中",

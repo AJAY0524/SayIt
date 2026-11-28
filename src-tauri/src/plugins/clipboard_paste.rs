@@ -39,7 +39,8 @@ impl FocusState {
 // ========== Paste Outcome ==========
 
 /// `paste_text`／`paste_to_saved_target` 的結果。
-/// - `targetChanged`：輸入目標已換，沒有貼上、也沒碰剪貼簿，原目標暫存供「貼回原位置」
+/// - `targetChanged`：輸入目標已換，沒有貼上、也沒碰剪貼簿，原目標暫存；前端緊接著呼叫
+///   `paste_to_saved_target` 直接貼回原位置
 /// - `targetUnavailable`：貼回時原 App 或輸入框已不在、或切不回去，沒有貼上
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -428,8 +429,8 @@ pub fn paste_text<R: Runtime>(
     #[cfg(not(debug_assertions))]
     log::info!("[clipboard-paste] Pasting {} chars", text.len());
 
-    // macOS：輸入目標已換（別的 App 或別的輸入框）就不貼、也不碰剪貼簿，
-    // 原目標轉存給「貼回原位置」。take() 讓同一次擷取只用一次，避免之後的貼上拿到過期目標
+    // macOS：輸入目標已換（別的 App 或別的輸入框）就先不貼、也不碰剪貼簿，
+    // 原目標轉存給 `paste_to_saved_target`（前端緊接著呼叫，直接貼回原位置）。take() 讓同一次擷取只用一次，避免之後的貼上拿到過期目標
     #[cfg(target_os = "macos")]
     {
         let saved = focus_state.target.lock().ok().and_then(|mut g| g.take());
@@ -448,7 +449,7 @@ pub fn paste_text<R: Runtime>(
     Ok(PasteOutcome::Pasted)
 }
 
-/// HUD「貼回原位置」：切回錄音開始時的 App 與輸入框，確認切回成功後才貼上。
+/// 輸入目標已換時由前端自動呼叫：切回錄音開始時的 App 與輸入框，確認切回成功後才貼上。
 /// 切不回去就回 `TargetUnavailable`，不會貼到其他地方。
 #[tauri::command]
 pub async fn paste_to_saved_target(

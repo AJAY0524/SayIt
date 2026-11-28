@@ -73,7 +73,7 @@ import { useSettingsStore } from "./useSettingsStore";
 
 const SUCCESS_DISPLAY_DURATION_MS = 1000;
 /** 輸入目標已換、尚未貼上時，「貼回原位置」按鈕的顯示時間 */
-const TARGET_CHANGED_DISPLAY_DURATION_MS = 8000;
+const COPY_FALLBACK_DISPLAY_DURATION_MS = 8000;
 const ERROR_DISPLAY_DURATION_MS = 3000;
 const MAX_ENHANCEMENT_RETRY_COUNT = 3;
 const ERROR_WITH_RETRY_DISPLAY_DURATION_MS = 6000;
@@ -180,10 +180,11 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
   let hudTransitionCount = 0;
   const isRetryInRecordsHintVisible = ref<boolean>(false);
 
-  /** 輸入目標已換、等待「貼回原位置」的文字；null 表示沒有待貼回（fork 自訂） */
-  const pendingPasteBackText = ref<string | null>(null);
-  const canPasteBack = computed<boolean>(
-    () => status.value === "success" && pendingPasteBackText.value !== null,
+  /** 輸入目標已換、HUD 提供「複製」按鈕的文字；null 表示沒有按鈕（fork 自訂） */
+  const copyFallbackText = ref<string | null>(null);
+  const isCopyFallbackCopied = ref<boolean>(false);
+  const canCopyFallback = computed<boolean>(
+    () => status.value === "success" && copyFallbackText.value !== null,
   );
   const canRetry = computed<boolean>(
     () =>
@@ -205,7 +206,6 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
   /** transitionTo 每次呼叫遞增，用來判斷 showHud().then() 是否已被較新的轉場取代 */
   let hudTransitionSeq = 0;
   /** 「貼回原位置」執行中，防止連點 */
-  let isPastingBack = false;
 
   function getAppWindow() {
     if (!cachedAppWindow) cachedAppWindow = getCurrentWindow();
@@ -458,7 +458,7 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
     emitVoiceFlowStateChanged(nextStatus, nextMessage);
 
     if (nextStatus === "idle") {
-      pendingPasteBackText.value = null;
+      clearCopyFallback();
       stopMonitorPolling();
       collapseHideTimer = setTimeout(() => {
         hideHud().catch((err) => {
@@ -472,7 +472,7 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
     }
 
     if (nextStatus === "recording") {
-      pendingPasteBackText.value = null;
+      clearCopyFallback();
       // HUD 的 ✕ 取消按鈕要能點：showHud() 會先關掉滑鼠事件，這裡再打開
       showHud()
         .then(() =>
@@ -503,10 +503,10 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
     if (nextStatus === "success") {
       showHud()
         .then(() =>
-          // 「貼回原位置」按鈕要能點：HUD 平常忽略滑鼠，這裡開啟（同 error 重試按鈕）
+          // 「複製」按鈕要能點：HUD 平常忽略滑鼠，這裡開啟（同 error 重試按鈕）
           enableHudCursorIfCurrent(
             transitionSeq,
-            () => pendingPasteBackText.value !== null,
+            () => copyFallbackText.value !== null,
           ),
         )
         .catch((err) => {
@@ -904,37 +904,44 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
     })();
   }
 
-  /** HUD「貼回原位置」：切回錄音開始時的 App 與輸入框再貼上（fork 自訂） */
-  async function handlePasteBack() {
-    const text = pendingPasteBackText.value;
-    if (text === null || isPastingBack) return;
-    isPastingBack = true;
-    // 切回原 App 最多約 1 秒：先停掉 8 秒自動收合，按鈕列保留到有結果再換畫面
-    clearAutoHideTimer();
+  function clearCopyFallback() {
+    copyFallbackText.value = null;
+    isCopyFallbackCopied.value = false;
+  }
+
+  /**
+   * macOS 輸入目標已換：切回錄音開始時的 App 與輸入框再貼上（fork 自訂）。
+   * 切不回去就不貼，回 "unavailable"，由 HUD 的「複製」按鈕讓使用者自行取用。
+   */
+  async function pasteBackToOriginalTarget(
+    text: string,
+    restoreClipboard: boolean,
+  ): Promise<"pasted" | "unavailable"> {
     try {
-      const settingsStore = useSettingsStore();
       const outcome = await invoke<"pasted" | "targetUnavailable">(
         "paste_to_saved_target",
-        {
-          text,
-          restoreClipboard: !settingsStore.isCopyTranscriptionToClipboardEnabled,
-        },
+        { text, restoreClipboard },
       );
-      pendingPasteBackText.value = null;
-      if (outcome === "pasted") {
-        pastedCharacterCount.value = text.length;
-        transitionTo("success", t("voiceFlow.pasteSuccess"));
-      } else {
-        transitionTo("error", t("voiceFlow.pasteBackFailed"));
-      }
+      return outcome === "pasted" ? "pasted" : "unavailable";
     } catch (err) {
-      pendingPasteBackText.value = null;
       writeErrorLog(
         `useVoiceFlowStore: paste_to_saved_target failed: ${extractErrorMessage(err)}`,
       );
-      transitionTo("error", t("voiceFlow.pasteBackFailed"));
-    } finally {
-      isPastingBack = false;
+      return "unavailable";
+    }
+  }
+
+  /** HUD「複製」按鈕：把這次的文字寫進剪貼簿（只有使用者按下才動剪貼簿） */
+  async function handleCopyFallback() {
+    const text = copyFallbackText.value;
+    if (text === null || isCopyFallbackCopied.value) return;
+    try {
+      await invoke("copy_to_clipboard", { text });
+      isCopyFallbackCopied.value = true;
+    } catch (err) {
+      writeErrorLog(
+        `useVoiceFlowStore: copy_to_clipboard failed: ${extractErrorMessage(err)}`,
+      );
     }
   }
 
@@ -947,25 +954,31 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
   }) {
     try {
       const settingsStore = useSettingsStore();
-      pendingPasteBackText.value = null;
+      clearCopyFallback();
+      const restoreClipboard = !settingsStore.isCopyTranscriptionToClipboardEnabled;
       const pasteOutcome = await invoke<"pasted" | "targetChanged" | undefined>(
         "paste_text",
-        {
-          text: params.text,
-          restoreClipboard: !settingsStore.isCopyTranscriptionToClipboardEnabled,
-        },
+        { text: params.text, restoreClipboard },
       );
       isRecording.value = false;
       // macOS：輸入目標已換（別的 App 或輸入框），Rust 沒有貼上、也沒碰剪貼簿；
-      // HUD 顯示「貼回原位置」按鈕，文字另可從選單列「最近說的話」取回
-      const isTargetChanged = pasteOutcome === "targetChanged";
-      if (isTargetChanged) {
-        pendingPasteBackText.value = params.text;
+      // 這裡直接切回原位置貼上。顯示「已貼回原處」＋「複製」按鈕，切不回去才改提示尚未貼上
+      let isPasted = true;
+      if (pasteOutcome === "targetChanged") {
+        const backOutcome = await pasteBackToOriginalTarget(
+          params.text,
+          restoreClipboard,
+        );
+        isPasted = backOutcome === "pasted";
+        copyFallbackText.value = params.text;
+        isCopyFallbackCopied.value = false;
+        if (isPasted) pastedCharacterCount.value = params.text.length;
         transitionTo(
           "success",
-          t("voiceFlow.targetChanged"),
-          TARGET_CHANGED_DISPLAY_DURATION_MS,
+          t(isPasted ? "voiceFlow.pastedBack" : "voiceFlow.pasteBackUnavailable"),
+          COPY_FALLBACK_DISPLAY_DURATION_MS,
         );
+        if (isPasted) startQualityMonitorAfterPaste();
       } else {
         pastedCharacterCount.value = params.text.length;
         transitionTo("success", params.successMessage);
@@ -985,7 +998,7 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
 
       // 修正偵測（fire-and-forget，需 LLM API key）；沒貼上就沒有可監看的欄位
       const llmApiKey = settingsStore.getLlmApiKey();
-      if (llmApiKey && !isTargetChanged) {
+      if (llmApiKey && isPasted) {
         startCorrectionDetectionFlow(params.text, params.record.id, llmApiKey);
       }
     } catch (pasteError) {
@@ -2341,8 +2354,9 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
     recordingElapsedSeconds,
     lastWasModified,
     canRetry,
-    canPasteBack,
-    handlePasteBack,
+    canCopyFallback,
+    isCopyFallbackCopied,
+    handleCopyFallback,
     /** HUD ✕ 按鈕取消錄音，與 ESC 走同一條中止流程（fork 自訂） */
     cancelRecording: handleEscapeAbort,
     pastedCharacterCount,

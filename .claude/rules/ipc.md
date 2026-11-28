@@ -22,8 +22,8 @@ paths:
 | `get_os_theme` | `lib.rs` | lib/theme.ts | — | `Option<String>`（`"dark"` \| `"light"`，非 Windows 回 `null`） |
 | `update_tray_recent` | `lib.rs` | useHistoryStore（主視窗） | `items: { id, text }[]`（最近 5 筆成功記錄，整理後優先）, `labels: { recentHint, openMain, quit }` | `Result<(), String>`（重建選單列選單；點最近某句＝以記錄 ID 找回完整文字寫剪貼簿） |
 | `set_dock_icon_hidden` | `lib.rs` | useSettingsStore | `hidden: bool` | `Result<(), String>`（macOS 切換啟用策略 Accessory／Regular，其他平台不做事；gh-82） |
-| `paste_text` | `plugins/clipboard_paste.rs` | useVoiceFlowStore | `text: String, restore_clipboard: bool` | `Result<PasteOutcome, ClipboardError>`（`"pasted"`／`"targetChanged"`：macOS 輸入目標已換時不貼、不碰剪貼簿，原目標暫存供貼回；fork 自訂） |
-| `paste_to_saved_target` | `plugins/clipboard_paste.rs` | useVoiceFlowStore（HUD「貼回原位置」） | `text: String, restore_clipboard: bool` | `Result<PasteOutcome, ClipboardError>`（切回原 App 與輸入框、確認後才貼；切不回回 `"targetUnavailable"`；macOS 限定，fork 自訂） |
+| `paste_text` | `plugins/clipboard_paste.rs` | useVoiceFlowStore | `text: String, restore_clipboard: bool` | `Result<PasteOutcome, ClipboardError>`（`"pasted"`／`"targetChanged"`：macOS 輸入目標已換時先不貼、不碰剪貼簿，原目標暫存，前端緊接著呼叫 `paste_to_saved_target`；fork 自訂） |
+| `paste_to_saved_target` | `plugins/clipboard_paste.rs` | useVoiceFlowStore（`paste_text` 回 `targetChanged` 後自動呼叫） | `text: String, restore_clipboard: bool` | `Result<PasteOutcome, ClipboardError>`（切回原 App 與輸入框、確認後才貼；切不回回 `"targetUnavailable"`；macOS 限定，fork 自訂） |
 | `reassert_hud_topmost` | `lib.rs` | useVoiceFlowStore | `app: AppHandle` | `Result<(), String>`（Windows：HUD 每次顯示後 `SetWindowPos(HWND_TOPMOST)` 不搶焦點重排；前端只在 Windows 呼叫；其他平台不做事；gh-88） |
 | `copy_to_clipboard` | `plugins/clipboard_paste.rs` | HistoryView | `text: String` | `Result<(), ClipboardError>` |
 | `capture_target_window` | `plugins/clipboard_paste.rs` | useVoiceFlowStore | — | `()`（Windows 記前景視窗；macOS 記前景 App 與焦點元件，見 `focus_target.rs`） |
