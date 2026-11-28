@@ -9,11 +9,20 @@ extern crate objc;
 mod plugins;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{command, tray::TrayIconBuilder, AppHandle, Manager, Runtime};
+use tauri::{
+    command,
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::TrayIconBuilder,
+    AppHandle, Manager, Runtime,
+};
 
 /// App 重啟旗標：由 `request_app_restart` command 設定，
 /// `RunEvent::Exit` handler 在 `_exit(0)` 前檢查並 spawn 新 process。
 static RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// gh-82：最後一次要求套用的「隱藏 Dock 圖示」設定（非 OS 讀回值），供 Reopen 後重套
+#[cfg(target_os = "macos")]
+static DOCK_ICON_HIDDEN: AtomicBool = AtomicBool::new(false);
 
 /// 設定 macOS 視窗為瀏海覆蓋層級（與 BoringNotch 相同）
 #[cfg(target_os = "macos")]
@@ -137,6 +146,7 @@ fn current_os_theme_is_dark() -> Option<bool> {
 fn apply_dock_icon_hidden<R: Runtime>(app: &AppHandle<R>, hidden: bool) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     {
+        DOCK_ICON_HIDDEN.store(hidden, Ordering::SeqCst);
         let policy = if hidden {
             tauri::ActivationPolicy::Accessory
         } else {
@@ -156,10 +166,159 @@ fn set_dock_icon_hidden<R: Runtime>(app: AppHandle<R>, hidden: bool) -> Result<(
     apply_dock_icon_hidden(&app, hidden).map_err(|e| e.to_string())
 }
 
+/// gh-88／gh-70：Windows 上 HUD 每次顯示後重新拉到最上層。
+/// 最上層只在 setup 設一次，之後被其他程式蓋過就不會補回；tao 的 set_always_on_top
+/// 會因狀態快取判定「已是最上層」而略過，所以直接呼叫 SetWindowPos 強制重排（不搶焦點）。
+#[command]
+fn reassert_hud_topmost<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        };
+        let window = app
+            .get_webview_window("main")
+            .ok_or_else(|| "HUD window not found".to_string())?;
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = app;
+    Ok(())
+}
+
 /// 供前端在啟動/需要時查詢權威 OS 外觀（"dark" | "light"，未知回 null）。
 #[command]
 fn get_os_theme() -> Option<String> {
     current_os_theme_is_dark().map(|dark| if dark { "dark" } else { "light" }.to_string())
+}
+
+// ── 選單列：最近 5 句（v0.16 #6） ──
+// 主視窗（DB owner）查最近成功記錄 → update_tray_recent → 這裡重建選單；
+// 完整文字留在 Rust 端，以記錄 ID 對應，點一下只寫剪貼簿。
+const TRAY_ID: &str = "main-tray";
+const TRAY_RECENT_ID_PREFIX: &str = "recent:";
+const TRAY_TITLE_MAX_CHARS: usize = 40;
+
+#[derive(serde::Deserialize)]
+struct TrayRecentItem {
+    id: String,
+    text: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TrayMenuLabels {
+    recent_hint: String,
+    open_main: String,
+    quit: String,
+}
+
+#[derive(Default)]
+struct TrayRecentState(std::sync::Mutex<Vec<TrayRecentItem>>);
+
+/// 選單標題：換行與連續空白收成一個空格、超過上限截斷加「…」；
+/// `&` 一律寫成 `&&`（muda 在 Windows 把單一 `&` 當快捷字元，macOS 也會把 `&&` 還原成 `&`）。
+fn format_tray_title(text: &str) -> String {
+    let single_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = if single_line.chars().count() > TRAY_TITLE_MAX_CHARS {
+        let head: String = single_line.chars().take(TRAY_TITLE_MAX_CHARS).collect();
+        format!("{head}…")
+    } else {
+        single_line
+    };
+    title.replace('&', "&&")
+}
+
+fn build_tray_menu<R: Runtime>(
+    app: &AppHandle<R>,
+    items: &[TrayRecentItem],
+    labels: &TrayMenuLabels,
+) -> tauri::Result<Menu<R>> {
+    let menu = Menu::new(app)?;
+    if !items.is_empty() {
+        menu.append(&MenuItem::with_id(
+            app,
+            "recent-hint",
+            format_tray_title(&labels.recent_hint),
+            false,
+            None::<&str>,
+        )?)?;
+        for item in items {
+            menu.append(&MenuItem::with_id(
+                app,
+                format!("{TRAY_RECENT_ID_PREFIX}{}", item.id),
+                format_tray_title(&item.text),
+                true,
+                None::<&str>,
+            )?)?;
+        }
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
+    menu.append(&MenuItem::with_id(
+        app,
+        "open-dashboard",
+        format_tray_title(&labels.open_main),
+        true,
+        None::<&str>,
+    )?)?;
+    menu.append(&MenuItem::with_id(
+        app,
+        "quit",
+        format_tray_title(&labels.quit),
+        true,
+        None::<&str>,
+    )?)?;
+    Ok(menu)
+}
+
+#[command]
+fn update_tray_recent<R: Runtime>(
+    app: AppHandle<R>,
+    state: tauri::State<'_, TrayRecentState>,
+    items: Vec<TrayRecentItem>,
+    labels: TrayMenuLabels,
+) -> Result<(), String> {
+    let menu = build_tray_menu(&app, &items, &labels).map_err(|e| e.to_string())?;
+    *state.0.lock().map_err(|e| e.to_string())? = items;
+    let tray = app
+        .tray_by_id(TRAY_ID)
+        .ok_or_else(|| "tray not found".to_string())?;
+    tray.set_menu(Some(menu)).map_err(|e| e.to_string())
+}
+
+/// 點了最近某句：用記錄 ID 找回完整文字寫進剪貼簿（找不到就不動）
+fn copy_tray_recent_text<R: Runtime>(app: &AppHandle<R>, menu_id: &str) {
+    let Some(record_id) = menu_id.strip_prefix(TRAY_RECENT_ID_PREFIX) else {
+        return;
+    };
+    let text = app
+        .state::<TrayRecentState>()
+        .0
+        .lock()
+        .ok()
+        .and_then(|items| {
+            items
+                .iter()
+                .find(|item| item.id == record_id)
+                .map(|item| item.text.clone())
+        });
+    if let Some(text) = text {
+        if let Err(e) = plugins::clipboard_paste::copy_to_clipboard(text) {
+            log::error!("[tray] copy recent text failed: {e}");
+        }
+    }
 }
 
 /// HUD 視窗邏輯寬度（pixels），對應前端 CSS 470px
@@ -466,12 +625,14 @@ pub fn run() {
         .plugin(plugins::hotkey_listener::init())
         .invoke_handler(tauri::generate_handler![
             request_app_restart,
+            reassert_hud_topmost,
             plugins::logging::set_file_logging_enabled,
             plugins::logging::open_log_folder,
             plugins::logging::get_hotkey_recording_diagnostics,
             update_hotkey_config,
             get_hud_target_position,
             get_os_theme,
+            update_tray_recent,
             set_dock_icon_hidden,
             plugins::audio_control::mute_system_audio,
             plugins::audio_control::restore_system_audio,
@@ -479,7 +640,6 @@ pub fn run() {
             plugins::clipboard_paste::copy_to_clipboard,
             plugins::clipboard_paste::paste_text,
             plugins::clipboard_paste::paste_to_saved_target,
-            plugins::recent_tray::set_recent_transcriptions,
             plugins::hotkey_listener::check_accessibility_permission_command,
             plugins::hotkey_listener::open_accessibility_settings,
             plugins::hotkey_listener::reinitialize_hotkey_listener,
@@ -575,8 +735,7 @@ pub fn run() {
             app.manage(plugins::audio_control::AudioControlState::new());
             // 初始化 clipboard focus 狀態（Windows 貼上前恢復焦點）
             app.manage(plugins::clipboard_paste::FocusState::new());
-            // 系統匣「最近紀錄」清單（fork 自訂，前端推送）
-            app.manage(plugins::recent_tray::RecentTrayState::default());
+            app.manage(TrayRecentState::default());
             // 初始化 audio recorder 狀態
             app.manage(plugins::audio_recorder::AudioRecorderState::new());
             // 初始化 audio preview 狀態（音量預覽）
@@ -609,9 +768,46 @@ pub fn run() {
                 });
             }
 
-            let menu = plugins::recent_tray::build_tray_menu(app.handle(), &[])?;
+            // macOS 應用程式選單：沿用系統預設選單（保留編輯選單的複製貼上），在「關於」後面插入 Settings… ⌘,，
+            // 按下叫出主視窗並進入設定模式（主視窗隱藏、焦點在 HUD 時也有效）。
+            // Windows 不設應用程式選單（會變成每個視窗的選單列），由前端 Ctrl+, 與側欄齒輪進入。
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::menu::MenuItemKind;
+                let app_menu = Menu::default(app.handle())?;
+                if let Some(MenuItemKind::Submenu(app_submenu)) =
+                    app_menu.items()?.into_iter().next()
+                {
+                    let settings_item = MenuItem::with_id(
+                        app,
+                        "open-settings",
+                        "Settings…",
+                        true,
+                        Some("CmdOrCtrl+,"),
+                    )?;
+                    app_submenu.insert(&settings_item, 2)?;
+                    app_submenu.insert(&PredefinedMenuItem::separator(app)?, 3)?;
+                }
+                app.set_menu(app_menu)?;
+                app.on_menu_event(|app, event| {
+                    if event.id().as_ref() == "open-settings" {
+                        use tauri::Emitter;
+                        show_main_window(app);
+                        let _ = app.emit_to(
+                            "main-window",
+                            "main-window:navigate",
+                            serde_json::json!({ "path": "/settings" }),
+                        );
+                    }
+                });
+            }
 
-            TrayIconBuilder::with_id(plugins::recent_tray::TRAY_ID)
+            let open_dashboard_item =
+                MenuItem::with_id(app, "open-dashboard", "開啟 Dashboard", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit SayIt", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open_dashboard_item, &quit_item])?;
+
+            TrayIconBuilder::with_id(TRAY_ID)
                 .icon(tauri::image::Image::from_bytes(include_bytes!(
                     "../icons/tray-icon.png"
                 ))?)
@@ -626,11 +822,7 @@ pub fn run() {
                     "quit" => {
                         app.exit(0);
                     }
-                    id => {
-                        if let Some(index) = plugins::recent_tray::parse_recent_index(id) {
-                            plugins::recent_tray::handle_recent_click(app, index);
-                        }
-                    }
+                    id => copy_tray_recent_text(app, id),
                 })
                 .build(app)?;
 
@@ -668,6 +860,23 @@ pub fn run() {
             match event {
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => {
+                    // gh-82：從應用程式資料夾／Spotlight 打開會把程式轉回前景程式、Dock 圖示回來；
+                    // 隱藏開著就重套 Accessory。重套會讓出前景，所以先重套、再顯示與聚焦
+                    if DOCK_ICON_HIDDEN.load(Ordering::SeqCst) {
+                        let _ = apply_dock_icon_hidden(app_handle, true);
+                        // 策略切換由系統稍後完成，立即聚焦會被忽略；延遲後在主執行緒再聚焦一次。
+                        // 只聚焦不顯示：期間使用者已關掉視窗時不會把它叫回來
+                        let handle = app_handle.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(200));
+                            let inner = handle.clone();
+                            let _ = handle.run_on_main_thread(move || {
+                                if let Some(window) = inner.get_webview_window("main-window") {
+                                    let _ = window.set_focus();
+                                }
+                            });
+                        });
+                    }
                     show_main_window(app_handle);
                 }
                 tauri::RunEvent::Exit => {
@@ -740,6 +949,24 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_title_collapses_whitespace_truncates_and_escapes_ampersand() {
+        assert_eq!(
+            format_tray_title("第一行\n第二行  　尾"),
+            "第一行 第二行 尾"
+        );
+        assert_eq!(format_tray_title("A & B"), "A && B");
+        let long = "字".repeat(TRAY_TITLE_MAX_CHARS + 5);
+        let title = format_tray_title(&long);
+        assert_eq!(title.chars().count(), TRAY_TITLE_MAX_CHARS + 1);
+        assert!(title.ends_with('…'));
+        assert_eq!(
+            format_tray_title(&"字".repeat(TRAY_TITLE_MAX_CHARS)),
+            "字".repeat(TRAY_TITLE_MAX_CHARS)
+        );
+        assert_eq!(format_tray_title("😀🎉 emoji"), "😀🎉 emoji");
+    }
 
     // ============================================================
     // calculate_centered_window_x 測試

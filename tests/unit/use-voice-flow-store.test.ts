@@ -185,11 +185,14 @@ vi.mock("../../src/stores/useSettingsStore", () => ({
     getApiKey: () => mockSettingsState.apiKey,
     getLlmApiKey: () => mockSettingsState.apiKey,
     getAiPrompt: () => mockSettingsState.aiPrompt,
+    getAiPromptLocale: () => "ja",
     refreshApiKey: vi.fn().mockResolvedValue(undefined),
     refreshLlmApiKey: vi.fn().mockResolvedValue(undefined),
     hasLlmApiKey: true,
     refreshEnhancementThreshold: vi.fn().mockResolvedValue(undefined),
     triggerMode: mockSettingsState.triggerMode,
+    promptMode: "minimal",
+    savePromptMode: vi.fn().mockResolvedValue(undefined),
     get isEnhancementThresholdEnabled() {
       return mockSettingsState.isEnhancementThresholdEnabled;
     },
@@ -230,6 +233,8 @@ vi.mock("../../src/stores/useVocabularyStore", () => ({
     termList: mockVocabularyState.termList,
     getTopTermListByWeight: mockVocabularyState.getTopTermListByWeight,
     batchIncrementWeights: mockVocabularyState.batchIncrementWeights,
+    isDuplicateTerm: () => false,
+    addAiSuggestedTerm: vi.fn().mockResolvedValue(undefined),
   }),
 }));
 
@@ -242,6 +247,7 @@ vi.mock("../../src/stores/useHistoryStore", () => ({
 }));
 
 import { useVoiceFlowStore } from "../../src/stores/useVoiceFlowStore";
+import { analyzeCorrections } from "../../src/lib/vocabularyAnalyzer";
 
 function triggerHotkeyEvent(eventName: string, payload: unknown = undefined) {
   const callback = listenerCallbackMap.get(eventName);
@@ -365,6 +371,14 @@ describe("useVoiceFlowStore", () => {
     mockWebviewWindowGetByLabel.mockClear();
     mockMainWindowShow.mockClear().mockResolvedValue(undefined);
     mockMainWindowSetFocus.mockClear().mockResolvedValue(undefined);
+  });
+
+  it("[P1] 按兩下切換模式：HUD 收到「已切換至〇〇模式」整句（C3）", async () => {
+    const store = useVoiceFlowStore();
+    await store.initialize();
+    listenerCallbackMap.get("hotkey:mode-toggle")?.({ payload: undefined } as never);
+    // 本檔 i18n 回傳 key：送出的是整句 key，不是只有模式名稱
+    expect(store.modeSwitchLabel).toBe("voiceFlow.modeSwitched");
   });
 
   it("[P0] initialize 應載入設定並註冊所有熱鍵事件", async () => {
@@ -1397,6 +1411,76 @@ describe("useVoiceFlowStore", () => {
     expect(store.message).toBe("errors.hotkey.accessibilityPermission");
   });
 
+  it("[P1] 「到記錄重試」提示只給剛存失敗記錄的那次錯誤；停留期間的權限錯誤照原文案", async () => {
+    mockInvoke.mockImplementation(
+      createMockInvokeHandler({
+        transcribeResult: { rawText: "", transcriptionDurationMs: 280, noSpeechProbability: 0.95 },
+      }),
+    );
+    const store = useVoiceFlowStore();
+    await store.initialize();
+    triggerHotkeyEvent("hotkey:pressed");
+    await vi.waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("start_recording", { deviceName: "" }));
+    triggerHotkeyEvent("hotkey:released");
+    await vi.waitFor(() => expect(store.status).toBe("error"));
+    await vi.waitFor(() => expect(store.isRetryInRecordsHintVisible).toBe(true));
+
+    listenerCallbackMap.get("hotkey:error")?.({
+      payload: { error: HOTKEY_ERROR_CODES.ACCESSIBILITY_PERMISSION, message: "accessibility permission revoked" },
+    } as never);
+    expect(store.status).toBe("error");
+    expect(store.canRetry).toBe(true);
+    expect(store.isRetryInRecordsHintVisible).toBe(false);
+    store.cleanup();
+  });
+
+  it("[P1] 失敗記錄沒存進 DB → 不說「到記錄重試」，照具體錯誤文案", async () => {
+    mockInvoke.mockImplementation(
+      createMockInvokeHandler({
+        transcribeResult: { rawText: "", transcriptionDurationMs: 280, noSpeechProbability: 0.95 },
+      }),
+    );
+    mockAddTranscription.mockRejectedValue(new Error("database is locked"));
+    const store = useVoiceFlowStore();
+    await store.initialize();
+    triggerHotkeyEvent("hotkey:pressed");
+    await vi.waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("start_recording", { deviceName: "" }));
+    triggerHotkeyEvent("hotkey:released");
+    await vi.waitFor(() => expect(store.status).toBe("error"));
+    await vi.waitFor(() => expect(mockAddTranscription).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(store.isRetryInRecordsHintVisible).toBe(false);
+    expect(store.message).toBe("voiceFlow.noSpeechDetected");
+    store.cleanup();
+  });
+
+  it("[P1] 存檔較慢、期間又來別的錯誤 → 存好後也不把提示掛到後來那個錯誤上", async () => {
+    mockInvoke.mockImplementation(
+      createMockInvokeHandler({
+        transcribeResult: { rawText: "", transcriptionDurationMs: 280, noSpeechProbability: 0.95 },
+      }),
+    );
+    const pendingSaves: Array<() => void> = [];
+    mockAddTranscription.mockImplementation(() => new Promise<void>((resolve) => { pendingSaves.push(resolve); }));
+    const finishSave = () => pendingSaves.forEach((resolve) => resolve());
+    const store = useVoiceFlowStore();
+    await store.initialize();
+    triggerHotkeyEvent("hotkey:pressed");
+    await vi.waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("start_recording", { deviceName: "" }));
+    triggerHotkeyEvent("hotkey:released");
+    await vi.waitFor(() => expect(store.status).toBe("error"));
+    await vi.waitFor(() => expect(mockAddTranscription).toHaveBeenCalled());
+
+    listenerCallbackMap.get("hotkey:error")?.({
+      payload: { error: HOTKEY_ERROR_CODES.ACCESSIBILITY_PERMISSION, message: "accessibility permission revoked" },
+    } as never);
+    await vi.waitFor(() => expect(store.message).toBe("errors.hotkey.accessibilityPermission"));
+    finishSave();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(store.isRetryInRecordsHintVisible).toBe(false);
+    store.cleanup();
+  });
+
   it("[P1] success auto-hide 應廣播 idle 事件", async () => {
     vi.useFakeTimers();
     const store = useVoiceFlowStore();
@@ -1475,6 +1559,7 @@ describe("useVoiceFlowStore", () => {
           "test-api-key-123",
           expect.objectContaining({
             transcriptLocale: expected,
+            promptLocale: "ja",
           }),
         );
       },
@@ -1523,6 +1608,9 @@ describe("useVoiceFlowStore", () => {
       );
       expect(store.status).toBe("success");
       expect(store.message).toBe("voiceFlow.pasteSuccess");
+      // HUD「已貼上・N 字」取實際貼上的整理後文字（多一個句號），不是原文長度
+      expect(store.pastedCharacterCount).toBe("這是一段超過十個字的測試轉錄文字內容。".length);
+      expect(store.pastedCharacterCount).not.toBe(longText.length);
 
       expect(mockEmit).toHaveBeenCalledWith("voice-flow:state-changed", {
         status: "enhancing",
@@ -2738,9 +2826,7 @@ describe("useVoiceFlowStore", () => {
         expect(mockCleanupTranscript).toHaveBeenCalledWith(
           longText,
           "test-api-key-123",
-          expect.objectContaining({
-            transcriptLocale: "en",
-          }),
+          expect.objectContaining({ transcriptLocale: "en", promptLocale: "ja" }),
         );
       });
     });
@@ -2989,6 +3075,190 @@ describe("useVoiceFlowStore", () => {
         });
       });
       expect(mockInvoke).not.toHaveBeenCalledWith("play_stop_sound");
+    });
+  });
+  // gh-88／gh-70：Windows HUD 每次顯示後重新拉到最上層（show 之後、失敗不擋錄音、非 Windows 不呼叫）
+  describe("Windows HUD 最上層重設", () => {
+    const WINDOWS_UA =
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0";
+    let order: string[];
+    let hud: {
+      show: ReturnType<typeof vi.fn>;
+      hide: ReturnType<typeof vi.fn>;
+      setIgnoreCursorEvents: ReturnType<typeof vi.fn>;
+    };
+    const defaultWindowImpl = mockGetCurrentWindow.getMockImplementation();
+
+    function useWindows() {
+      Object.defineProperty(navigator, "userAgent", {
+        value: WINDOWS_UA,
+        configurable: true,
+      });
+    }
+
+    function stubTopmost(result: () => Promise<unknown>) {
+      const base = createMockInvokeHandler();
+      mockInvoke.mockImplementation(async (cmd: string, args?: unknown) => {
+        if (cmd === "reassert_hud_topmost") {
+          order.push("reassert");
+          return result();
+        }
+        return base(cmd, args);
+      });
+    }
+
+    // 下一次 show 卡住直到 release()：用來確認重設是在 show 完成之後才呼叫
+    function holdNextShow(): () => void {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      hud.show.mockImplementationOnce(async () => {
+        order.push("show-start");
+        await gate;
+        order.push("show");
+      });
+      return release;
+    }
+
+    const settle = () => new Promise((r) => setTimeout(r, 20));
+    const reassertCount = () => order.filter((e) => e === "reassert").length;
+
+    beforeEach(() => {
+      order = [];
+      hud = {
+        show: vi.fn(async () => {
+          order.push("show");
+        }),
+        hide: vi.fn().mockResolvedValue(undefined),
+        setIgnoreCursorEvents: vi.fn(async () => {
+          order.push("ignore");
+        }),
+      };
+      mockGetCurrentWindow.mockImplementation(() => hud);
+    });
+
+    afterEach(() => {
+      mockGetCurrentWindow.mockImplementation(defaultWindowImpl!);
+      delete (navigator as unknown as { userAgent?: string }).userAgent;
+    });
+
+    it("[P1] Windows：開始錄音顯示 HUD → show 之後重設最上層", async () => {
+      useWindows();
+      stubTopmost(async () => undefined);
+      const store = useVoiceFlowStore();
+      await store.initialize();
+      const releaseShow = holdNextShow();
+
+      triggerHotkeyEvent("hotkey:pressed");
+      await vi.waitFor(() => {
+        expect(order).toContain("show-start");
+      });
+      await settle();
+      expect(reassertCount()).toBe(0);
+
+      releaseShow();
+      // 第一個 ignore 是 showHud() 的忽略滑鼠；第二個是 fork 的 ✕ 取消按鈕在錄音狀態重新開啟滑鼠
+      await vi.waitFor(() => {
+        expect(order.filter((step) => step === "ignore")).toHaveLength(2);
+      });
+      expect(order).toEqual([
+        "show-start",
+        "show",
+        "reassert",
+        "ignore",
+        "ignore",
+      ]);
+    });
+
+    it("[P1] 非 Windows：不呼叫重設", async () => {
+      stubTopmost(async () => undefined);
+      const store = useVoiceFlowStore();
+      await store.initialize();
+
+      triggerHotkeyEvent("hotkey:pressed");
+      await vi.waitFor(() => {
+        expect(mockInvoke).toHaveBeenCalledWith("start_recording", {
+          deviceName: "",
+        });
+      });
+
+      await vi.waitFor(() => {
+        expect(order).toContain("ignore");
+      });
+      expect(order).not.toContain("reassert");
+    });
+
+    it("[P1] Windows：重設失敗 → 錄音照常", async () => {
+      useWindows();
+      stubTopmost(async () => {
+        throw new Error("SetWindowPos failed");
+      });
+      const store = useVoiceFlowStore();
+      await store.initialize();
+
+      triggerHotkeyEvent("hotkey:pressed");
+      await vi.waitFor(() => {
+        expect(mockInvoke).toHaveBeenCalledWith("start_recording", {
+          deviceName: "",
+        });
+      });
+
+      await vi.waitFor(() => {
+        expect(order).toContain("ignore");
+      });
+      expect(order).toContain("reassert");
+      expect(store.status).toBe("recording");
+    });
+
+    it("[P1] Windows：學到新詞重新顯示 HUD → show 之後重設最上層", async () => {
+      useWindows();
+      mockSettingsState.isSmartDictionaryEnabled = true;
+      stubTopmost(async () => undefined);
+      vi.mocked(analyzeCorrections).mockResolvedValueOnce({
+        suggestedTermList: ["Anny"],
+        usage: null,
+      } as never);
+      const store = useVoiceFlowStore();
+      await store.initialize();
+
+      triggerHotkeyEvent("hotkey:pressed");
+      await vi.waitFor(() => {
+        expect(mockInvoke).toHaveBeenCalledWith("start_recording", {
+          deviceName: "",
+        });
+      });
+      triggerHotkeyEvent("hotkey:released");
+      await vi.waitFor(() => {
+        expect(mockInvoke).toHaveBeenCalledWith("start_correction_monitor");
+        expect(listenerCallbackMap.has("correction-monitor:result")).toBe(true);
+      });
+
+      const base = createMockInvokeHandler();
+      mockInvoke.mockImplementation(async (cmd: string, args?: unknown) => {
+        if (cmd === "reassert_hud_topmost") {
+          order.push("reassert");
+          return undefined;
+        }
+        if (cmd === "read_focused_text_field") return "測試專錄";
+        return base(cmd, args);
+      });
+      order.length = 0;
+      const releaseShow = holdNextShow();
+      triggerHotkeyEvent("correction-monitor:result", {
+        anyKeyPressed: true,
+        enterPressed: false,
+      });
+
+      await vi.waitFor(() => {
+        expect(order).toContain("show-start");
+      });
+      await settle();
+      expect(reassertCount()).toBe(0);
+
+      releaseShow();
+      await vi.waitFor(() => {
+        expect(order).toContain("ignore");
+      });
+      expect(order).toEqual(["show-start", "show", "reassert", "ignore"]);
     });
   });
 });

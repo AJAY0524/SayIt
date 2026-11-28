@@ -20,12 +20,13 @@ paths:
 | `update_hotkey_config` | `lib.rs` | useSettingsStore | `trigger_key: TriggerKey, trigger_mode: TriggerMode` | `Result<(), String>` |
 | `get_hud_target_position` | `lib.rs` | — | `app: AppHandle` | `Result<HudTargetPosition, String>` |
 | `get_os_theme` | `lib.rs` | lib/theme.ts | — | `Option<String>`（`"dark"` \| `"light"`，非 Windows 回 `null`） |
+| `update_tray_recent` | `lib.rs` | useHistoryStore（主視窗） | `items: { id, text }[]`（最近 5 筆成功記錄，整理後優先）, `labels: { recentHint, openMain, quit }` | `Result<(), String>`（重建選單列選單；點最近某句＝以記錄 ID 找回完整文字寫剪貼簿） |
 | `set_dock_icon_hidden` | `lib.rs` | useSettingsStore | `hidden: bool` | `Result<(), String>`（macOS 切換啟用策略 Accessory／Regular，其他平台不做事；gh-82） |
 | `paste_text` | `plugins/clipboard_paste.rs` | useVoiceFlowStore | `text: String, restore_clipboard: bool` | `Result<PasteOutcome, ClipboardError>`（`"pasted"`／`"targetChanged"`：macOS 輸入目標已換時不貼、不碰剪貼簿，原目標暫存供貼回；fork 自訂） |
 | `paste_to_saved_target` | `plugins/clipboard_paste.rs` | useVoiceFlowStore（HUD「貼回原位置」） | `text: String, restore_clipboard: bool` | `Result<PasteOutcome, ClipboardError>`（切回原 App 與輸入框、確認後才貼；切不回回 `"targetUnavailable"`；macOS 限定，fork 自訂） |
+| `reassert_hud_topmost` | `lib.rs` | useVoiceFlowStore | `app: AppHandle` | `Result<(), String>`（Windows：HUD 每次顯示後 `SetWindowPos(HWND_TOPMOST)` 不搶焦點重排；前端只在 Windows 呼叫；其他平台不做事；gh-88） |
 | `copy_to_clipboard` | `plugins/clipboard_paste.rs` | HistoryView | `text: String` | `Result<(), ClipboardError>` |
 | `capture_target_window` | `plugins/clipboard_paste.rs` | useVoiceFlowStore | — | `()`（Windows 記前景視窗；macOS 記前景 App 與焦點元件，見 `focus_target.rs`） |
-| `set_recent_transcriptions` | `plugins/recent_tray.rs` | useHistoryStore | `items: Vec<RecentTrayItem { label, text }>`（最多 5 筆） | `Result<(), String>`（重建系統匣「最近紀錄」子選單，點選即複製；fork 自訂） |
 | `check_accessibility_permission_command` | `plugins/hotkey_listener.rs` | AccessibilityGuide.vue | — | `bool` |
 | `open_accessibility_settings` | `plugins/hotkey_listener.rs` | AccessibilityGuide.vue | — | `Result<(), String>` |
 | `reinitialize_hotkey_listener` | `plugins/hotkey_listener.rs` | AccessibilityGuide.vue | `app: AppHandle` | `Result<(), String>` |
@@ -73,6 +74,7 @@ paths:
 | `theme:os-changed` | lib.rs（Windows 輪詢登錄檔） | `THEME_OS_CHANGED` | `"dark"` \| `"light"` |
 | `audio:waveform` | audio_recorder.rs | `AUDIO_WAVEFORM` | `WaveformPayload { levels: [f32; 6] }` |
 | `audio:preview-level` | audio_recorder.rs | `AUDIO_PREVIEW_LEVEL` | `AudioPreviewLevelPayload { level: f32 }` |
+| `main-window:navigate` | lib.rs（macOS 應用程式選單「Settings… ⌘,」，先 show 主視窗） | `MAIN_WINDOW_NAVIGATE` | `{ path: string }`（目前只送 `/settings`；前端不讀 payload，收到就進入設定模式） |
 
 ## Frontend-only Events（不經 Rust）
 
@@ -80,7 +82,7 @@ paths:
 |-------|------|--------|--------|
 | `voice-flow:state-changed` | `VOICE_FLOW_STATE_CHANGED` | HUD VoiceFlow | Dashboard |
 | `transcription:completed` | `TRANSCRIPTION_COMPLETED` | VoiceFlow | Main Window |
-| `settings:updated` | `SETTINGS_UPDATED` | SettingsStore | All Windows |
+| `settings:updated` | `SETTINGS_UPDATED` | SettingsStore | All Windows（收到只 refresh；金鑰類只送 `{ key, value: null }`） |
 | `vocabulary:changed` | `VOCABULARY_CHANGED` | VocabularyStore | All Windows |
 | `vocabulary:learned` | `VOCABULARY_LEARNED` | VoiceFlowStore | HUD NotchHud |
 

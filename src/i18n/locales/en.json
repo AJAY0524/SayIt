@@ -26,6 +26,8 @@
       "record": "Record",
       "systemKeyHint": "For Fn, media keys, etc., use Preset mode",
       "triggerMode": "Trigger Mode",
+      "modeHold": "Hold",
+      "modeToggle": "Toggle",
       "holdDescription": "Hold to record, release to stop",
       "toggleDescription": "Press once to start, press again to stop",
       "updated": "Trigger key updated",
@@ -236,16 +238,7 @@
     "totalTranscriptions": "Total Transcriptions",
     "transcriptionUnit": "times",
     "avgCharacters": "Avg. Characters per Use",
-    "dailyQuota": "Daily Free Quota Remaining",
     "dailyQuotaDetail": "Daily Free Quota Details",
-    "usageTrend": "Daily Usage Trend",
-    "lastNDays": "Last {days} Days",
-    "recentTranscriptions": "Recent Transcriptions",
-    "viewAll": "View All",
-    "emptyState": "Start using voice input and your stats will appear here",
-    "aiEnhanced": "AI Enhanced",
-    "usageCount": "Usage Count",
-    "noRecords": "No records yet",
     "quotaWhisperRequests": "Whisper {used}/{limit} req",
     "quotaAudio": "Audio {used}/{limit}",
     "quotaLlmRequests": "LLM {used}/{limit} req",
@@ -264,8 +257,6 @@
     "loading": "Loading...",
     "noResults": "No results matching \"{query}\"",
     "emptyState": "No transcriptions yet. Start using voice input!",
-    "enhancedText": "Enhanced Text",
-    "rawText": "Raw Text",
     "recordingLabel": "Recording:",
     "transcriptionLabel": "Transcription:",
     "aiLabel": "AI:",
@@ -288,6 +279,42 @@
     "reEnhanceFailed": "Re-enhancement failed, please try again",
     "reEnhanceDrift": "Re-enhancement drifted too far from the original; kept the existing result"
   },
+  "records": {
+    "statToday": "Today {count} entries · {chars} chars",
+    "statWeek": "This week {chars} chars",
+    "quotaLeft": "Free quota {pct} left",
+    "savedTotal": "About {time} saved",
+    "savedHint": "Estimated at 40 typed chars per minute, minus speaking time",
+    "cumulative": "All time",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "retry": "Retry",
+    "failedHint": "The recording is still here. Play it or retry.",
+    "failedNoAudio": "The recording file is gone, so this one can't be retried.",
+    "viewEnhanced": "Polished",
+    "viewRaw": "Original",
+    "contentVersion": "Text version",
+    "moreActions": "More actions",
+    "listLabel": "Records list. Use arrow keys to move, Enter to copy",
+    "selectHint": "Select a record to see details",
+    "copyRaw": "Copy original",
+    "toggleDetail": "Show or hide details",
+    "retryLoad": "Retry loading",
+    "deleted": "Deleted",
+    "retranscribed": "Re-transcribed",
+    "reEnhanced": "Re-enhanced"
+  },
+  "preferences": {
+    "back": "Back",
+    "tabs": {
+      "general": "General",
+      "hotkey": "Shortcut",
+      "ai": "Transcription & AI",
+      "mic": "Microphone",
+      "advanced": "Advanced",
+      "about": "About"
+    }
+  },
   "dictionary": {
     "termCount": "{count} terms",
     "inputPlaceholder": "Enter a new term...",
@@ -295,6 +322,12 @@
     "add": "Add",
     "added": "Added \"{term}\"",
     "removed": "Removed \"{term}\"",
+    "updated": "Changed \"{from}\" to \"{to}\"",
+    "searchPlaceholder": "Search terms…",
+    "noSearchResults": "No matching terms",
+    "edit": "Edit",
+    "save": "Save",
+    "cancel": "Cancel",
     "loading": "Loading...",
     "emptyState": "No custom terms yet. Add frequently used terms to improve recognition accuracy",
     "termHeader": "Term",
@@ -346,7 +379,7 @@
     "replaceSuccess": "Re-entered ✓",
     "editFailed": "Edit failed",
     "recordingTooShort": "Recording too short",
-    "vocabularyLearnedLabel": "Added to dictionary",
+    "vocabularyLearnedLabel": "Learned",
     "vocabularyLearned": "{terms}",
     "vocabularyLearnedTruncated": "{terms} +{count} more",
     "retryFailed": "Recognition failed, please record again",
@@ -355,8 +388,15 @@
     "commandMode": "Command",
     "targetChanged": "Input target changed — not pasted",
     "pasteBack": "Paste back",
-    "pasteBackFailed": "Couldn't return to the original field. Copy it from Recent in the menu bar",
-    "cancelRecording": "Cancel recording"
+    "pasteBackFailed": "Couldn't return to the original field. Copy it from the Recent list in the menu bar",
+    "cancelRecording": "Cancel recording",
+    "hud": {
+      "transcribing": "Transcribing",
+      "enhancingWithMode": "Enhancing · {mode}",
+      "editing": "Editing",
+      "pasted": "Pasted · {count} chars",
+      "failedGoRetry": "Failed · retry in Records"
+    }
   },
   "errors": {
     "databaseInitFailed": "Database initialization failed. History is temporarily unavailable. Please restart the app.",
@@ -417,11 +457,10 @@
   },
   "mainApp": {
     "nav": {
-      "dashboard": "Dashboard",
-      "history": "History",
-      "dictionary": "Dictionary",
-      "settings": "Settings",
-      "guide": "Feature Guide"
+      "guide": "Feature Guide",
+      "records": "Records",
+      "words": "Words",
+      "preferences": "Preferences"
     },
     "update": {
       "installFailed": "Installation failed. Please download the update manually",
@@ -453,11 +492,17 @@
     },
     "upgradeNotice": {
       "title": "What's New in SayIt",
-      "item1": "Triggering with Alt or Shift on Windows no longer types a stray C — selected text now enters Edit mode as expected, and pasting no longer opens the menu bar",
-      "item2": "More reliable AI cleanup — speaking Chinese is no longer flagged as \"too different\" or translated into the interface language, and words you add to the dictionary yourself now take priority",
-      "item3": "Updated AI model list — Groq and Gemini now default to newer models, and if your chosen model was retired you're moved to a replacement from the same provider; OpenAI and Anthropic gain newer, cheaper models",
-      "item4": "Anthropic (Claude) works again — a valid key used to show \"invalid or expired\" and AI cleanup kept falling back to the original text; connection tests and cleanup now work normally",
+      "item1": "Redesigned main window: the Records page combines the dashboard and history — search directly, pick a line with ↑↓ and press Enter to copy",
+      "item2": "Preferences now have their own settings mode with six categories: press ⌘/Ctrl+, to open, Esc to go back",
+      "item3": "Clearer recording overlay: Transcribing, Enhancing (current mode), Pasted N characters; failed recognitions point you to Records to retry",
+      "item4": "The menu bar (system tray on Windows) icon can copy your last 5 lines; success messages like saved or deleted now fade in at the bottom right",
       "dismiss": "Got it"
+    },
+    "status": {
+      "ready": "Ready",
+      "needsApiKey": "API key not set",
+      "holdToTalk": "Hold to talk",
+      "pressToTalk": "Press to start talking"
     }
   },
   "featureGuide": {
@@ -496,5 +541,10 @@
       "title": "History",
       "description": "All transcriptions are saved. Search, copy text, delete records, or replay the original audio recording."
     }
+  },
+  "tray": {
+    "recentHint": "Recent · click to copy",
+    "openMain": "Open SayIt",
+    "quit": "Quit SayIt"
   }
 }

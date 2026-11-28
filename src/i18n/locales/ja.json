@@ -26,6 +26,8 @@
       "record": "録音",
       "systemKeyHint": "Fn、メディアキーなどのシステムキーはシンプルモードをご利用ください",
       "triggerMode": "トリガーモード",
+      "modeHold": "長押し",
+      "modeToggle": "切り替え",
       "holdDescription": "Hold で録音、離すと停止",
       "toggleDescription": "一度押すと開始、もう一度押すと停止",
       "updated": "トリガーキーが更新されました",
@@ -236,16 +238,7 @@
     "totalTranscriptions": "合計使用回数",
     "transcriptionUnit": "回",
     "avgCharacters": "1回あたりの平均文字数",
-    "dailyQuota": "本日の無料残額",
     "dailyQuotaDetail": "本日の無料残額詳細",
-    "usageTrend": "日別使用トレンド",
-    "lastNDays": "直近 {days} 日間",
-    "recentTranscriptions": "最近の文字起こし",
-    "viewAll": "すべて表示",
-    "emptyState": "音声入力を始めると、ここに統計データが表示されます",
-    "aiEnhanced": "AI 整理",
-    "usageCount": "使用回数",
-    "noRecords": "使用記録はまだありません",
     "quotaWhisperRequests": "Whisper {used}/{limit} 回",
     "quotaAudio": "音声 {used}/{limit}",
     "quotaLlmRequests": "LLM {used}/{limit} 回",
@@ -264,8 +257,6 @@
     "loading": "読み込み中...",
     "noResults": "「{query}」に一致する記録が見つかりません",
     "emptyState": "文字起こし履歴はまだありません。音声入力を始めましょう！",
-    "enhancedText": "整理後テキスト",
-    "rawText": "原文テキスト",
     "recordingLabel": "録音：",
     "transcriptionLabel": "文字起こし：",
     "aiLabel": "AI：",
@@ -288,6 +279,42 @@
     "reEnhanceFailed": "再整形に失敗しました。後でもう一度お試しください",
     "reEnhanceDrift": "整形結果が元のテキストから乖離したため、既存の結果を保持しました"
   },
+  "records": {
+    "statToday": "今日 {count} 件・{chars} 字",
+    "statWeek": "今週 {chars} 字",
+    "quotaLeft": "無料枠 残り {pct}",
+    "savedTotal": "累計 約 {time} 節約",
+    "savedHint": "1 分間 40 字のタイピングで換算し、話した時間を差し引いた推定値",
+    "cumulative": "累計",
+    "today": "今日",
+    "yesterday": "昨日",
+    "retry": "再試行",
+    "failedHint": "録音は残っています。再生または再試行できます。",
+    "failedNoAudio": "録音ファイルがないため、再試行できません。",
+    "viewEnhanced": "整形後",
+    "viewRaw": "原文",
+    "contentVersion": "表示する文章",
+    "moreActions": "その他の操作",
+    "listLabel": "記録リスト。上下キーで移動、Enter でコピー",
+    "selectHint": "記録を選ぶと詳細が表示されます",
+    "copyRaw": "原文をコピー",
+    "toggleDetail": "詳細の表示・非表示",
+    "retryLoad": "読み込みを再試行",
+    "deleted": "削除しました",
+    "retranscribed": "再認識しました",
+    "reEnhanced": "再整理しました"
+  },
+  "preferences": {
+    "back": "戻る",
+    "tabs": {
+      "general": "一般",
+      "hotkey": "ショートカット",
+      "ai": "文字起こしと整形",
+      "mic": "マイク",
+      "advanced": "詳細",
+      "about": "情報"
+    }
+  },
   "dictionary": {
     "termCount": "{count} 語",
     "inputPlaceholder": "新しい語彙を入力...",
@@ -295,6 +322,12 @@
     "add": "追加",
     "added": "「{term}」を追加しました",
     "removed": "「{term}」を削除しました",
+    "updated": "「{from}」を「{to}」に変更しました",
+    "searchPlaceholder": "語彙を検索…",
+    "noSearchResults": "一致する語彙はありません",
+    "edit": "編集",
+    "save": "保存",
+    "cancel": "キャンセル",
     "loading": "読み込み中...",
     "emptyState": "カスタム語彙はまだありません。よく使う用語を追加して認識精度を向上させましょう",
     "termHeader": "語彙",
@@ -355,8 +388,15 @@
     "commandMode": "コマンド",
     "targetChanged": "入力先が変わったため未貼り付け",
     "pasteBack": "元の場所に貼る",
-    "pasteBackFailed": "元の場所に戻れません。メニューバーの「最近」からコピーしてください",
-    "cancelRecording": "録音をキャンセル"
+    "pasteBackFailed": "元の場所に戻れません。メニューバーの「最近の発言」からコピーしてください",
+    "cancelRecording": "録音をキャンセル",
+    "hud": {
+      "transcribing": "文字起こし中",
+      "enhancingWithMode": "整理中・{mode}",
+      "editing": "編集中",
+      "pasted": "貼り付け完了・{count} 文字",
+      "failedGoRetry": "認識失敗・記録から再試行"
+    }
   },
   "errors": {
     "databaseInitFailed": "データベースの初期化に失敗しました。履歴が一時的に使用できません。アプリを再起動してください。",
@@ -417,11 +457,10 @@
   },
   "mainApp": {
     "nav": {
-      "dashboard": "ダッシュボード",
-      "history": "履歴",
-      "dictionary": "カスタム辞書",
-      "settings": "設定",
-      "guide": "機能ガイド"
+      "guide": "機能ガイド",
+      "records": "記録",
+      "words": "単語帳",
+      "preferences": "環境設定"
     },
     "update": {
       "installFailed": "インストールに失敗しました。手動でアップデートをダウンロードしてください",
@@ -453,11 +492,17 @@
     },
     "upgradeNotice": {
       "title": "SayIt 更新のお知らせ",
-      "item1": "Windows で Alt／Shift をトリガーにしたとき、余分な「C」が入力されなくなりました。文字を選択すると正しく編集モードに入り、貼り付け時にメニューバーが開くこともなくなりました",
-      "item2": "AI 整形がより安定しました。中国語で話しても「差異が大きすぎる」と誤判定されたり、インターフェース言語に翻訳されたりしなくなりました。辞書に手動で追加した語が優先的に使われます",
-      "item3": "AI モデル一覧を更新しました。Groq と Gemini の既定モデルを新しいバージョンに変更し、選択中のモデルが提供終了した場合は同じサービスの後継モデルに自動で切り替わります。OpenAI と Anthropic には、より安価な新モデルを追加しました",
-      "item4": "Anthropic（Claude）が再び使えるようになりました。以前は正しい API キーでも「無効または期限切れ」と表示され、AI 整形が常に元のテキストに戻っていましたが、現在は接続テストも整形も正常に動作します",
+      "item1": "メインウィンドウを刷新：記録ページにダッシュボードと履歴を統合。直接検索でき、↑↓ で選んで Enter でコピー",
+      "item2": "環境設定が独立した設定モードに：6 つのカテゴリで見やすく、⌘／Ctrl＋カンマで開き、Esc で元のページに戻る",
+      "item3": "録音オーバーレイがより分かりやすく：文字起こし中、整理中（現在のモード）、貼り付けた文字数を表示。認識に失敗したら記録ページで再試行できることを案内",
+      "item4": "メニューバー（Windows ではシステムトレイ）のアイコンから直近 5 件をコピー可能に。保存・削除などの完了メッセージは右下にフェード表示",
       "dismiss": "了解"
+    },
+    "status": {
+      "ready": "準備完了",
+      "needsApiKey": "API キー未設定",
+      "holdToTalk": "押している間に話す",
+      "pressToTalk": "押して話し始める"
     }
   },
   "featureGuide": {
@@ -496,5 +541,10 @@
       "title": "履歴",
       "description": "すべての文字起こし結果が保存されます。検索、テキストコピー、削除、録音の再生が可能です。"
     }
+  },
+  "tray": {
+    "recentHint": "最近の発言・クリックでコピー",
+    "openMain": "SayIt を開く",
+    "quit": "SayIt を終了"
   }
 }

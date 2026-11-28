@@ -13,6 +13,8 @@ import {
 import {
   getMinimalPromptForLocale,
   getTranscriptStructureNote,
+  getVocabularyNoteForLocale,
+  type PromptLocale,
 } from "../i18n/prompts";
 import type { SupportedLocale } from "../i18n/languageConfig";
 import i18n from "../i18n";
@@ -53,6 +55,8 @@ export interface EnhanceOptions {
   transcriptLocale?: string;
   /** Anthropic `output_config.effort`；目前只對 Claude Haiku 5.5 生效，不傳等同 medium（#31 第 7 條） */
   effort?: LlmEffort;
+  /** 指示本體的語言，決定字典說明句用哪個語言（#84）；有字典時才用得到 */
+  promptLocale?: PromptLocale;
 }
 
 /**
@@ -115,12 +119,13 @@ async function withTimeout<T>(
 export function buildSystemPrompt(
   basePrompt: string,
   vocabularyTermList?: string[],
+  promptLocale: PromptLocale = "zh-TW",
 ): string {
   let prompt = basePrompt;
 
   if (vocabularyTermList && vocabularyTermList.length > 0) {
     const truncatedTermList = vocabularyTermList.slice(0, MAX_VOCABULARY_TERMS);
-    prompt += `\n\n<vocabulary>\n${truncatedTermList.join(", ")}\n</vocabulary>`;
+    prompt += `\n\n${getVocabularyNoteForLocale(promptLocale)}\n<vocabulary>\n${truncatedTermList.join(", ")}\n</vocabulary>`;
   }
 
   return prompt;
@@ -173,7 +178,11 @@ async function requestEnhancement(
   const providerId = getProviderIdForModel(modelId);
 
   const basePrompt = options?.systemPrompt || getDefaultSystemPrompt();
-  let fullPrompt = buildSystemPrompt(basePrompt, options?.vocabularyTermList);
+  let fullPrompt = buildSystemPrompt(
+    basePrompt,
+    options?.vocabularyTermList,
+    options?.promptLocale,
+  );
   if (wrapTranscript) {
     // 結構說明放在最末尾（比照 <vocabulary>）；內建與自訂 prompt 都套用（#27）
     const noteLocale =

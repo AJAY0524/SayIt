@@ -52,7 +52,7 @@ import {
   type TranscriptionLocale,
 } from "../i18n/languageConfig";
 
-import { PROMPT_MODE_VALUES, type PromptMode, THEME_MODE_VALUES, type ThemeMode } from "../types/settings";
+import { PROMPT_MODE_VALUES, type PromptMode, THEME_MODE_VALUES, type ThemeMode, type PreferencesTab } from "../types/settings";
 import {
   Card,
   CardContent,
@@ -105,6 +105,10 @@ import {
   testLlmConnection,
   testWhisperConnection,
 } from "../lib/connectionTest";
+
+// 主視窗設定模式（v0.16 #4）一次只顯示一個分頁的卡片；有副作用的分頁在離開時收尾
+const props = defineProps<{ tab: PreferencesTab }>();
+const emit = defineEmits<{ exit: [] }>();
 
 const settingsStore = useSettingsStore();
 const historyStore = useHistoryStore();
@@ -390,8 +394,8 @@ const apiKeyStatusLabel = computed(() =>
 );
 const apiKeyStatusClass = computed(() =>
   settingsStore.hasApiKey
-    ? "bg-green-500/20 text-green-400"
-    : "bg-red-500/20 text-red-400",
+    ? "bg-success/15 text-success"
+    : "bg-destructive/15 text-destructive",
 );
 const shouldShowOnboardingHint = computed(() => !settingsStore.hasApiKey);
 
@@ -931,6 +935,13 @@ async function loadAudioInputDeviceList() {
   }
 }
 
+// 預覽只在「麥克風」分頁開；非同步操作完成時可能已切走或已離開設定
+let isViewUnmounted = false;
+function startPreviewIfMicTabVisible(deviceName: string) {
+  if (isViewUnmounted || props.tab !== "mic") return;
+  void startPreview(deviceName);
+}
+
 async function handleRefreshAudioInputDeviceList() {
   isRefreshingDeviceList.value = true;
   try {
@@ -941,7 +952,7 @@ async function handleRefreshAudioInputDeviceList() {
         count: audioInputDeviceList.value.length,
       }),
     );
-    void startPreview(settingsStore.selectedAudioInputDeviceName);
+    startPreviewIfMicTabVisible(settingsStore.selectedAudioInputDeviceName);
   } catch (err) {
     audioInputFeedback.show("error", extractErrorMessage(err));
   } finally {
@@ -953,17 +964,41 @@ async function handleAudioInputDeviceChange(deviceName: string) {
   try {
     await settingsStore.saveAudioInputDevice(deviceName);
     audioInputFeedback.show("success", t("settings.audioInput.updated"));
-    void startPreview(deviceName);
+    startPreviewIfMicTabVisible(deviceName);
   } catch (err) {
     audioInputFeedback.show("error", extractErrorMessage(err));
   }
 }
 
+// 麥克風預覽只在「麥克風」分頁開著；錄鍵只在「快捷鍵」分頁進行
+watch(
+  () => props.tab,
+  (tab, previousTab) => {
+    if (previousTab === "mic") void stopPreview();
+    if (previousTab === "hotkey") stopKeyRecording();
+    if (tab === "mic") {
+      // F5 fix: 先載入裝置列表，完成後再啟動預覽（避免 cpal 並行 host 查詢）
+      void loadAudioInputDeviceList().then(() => {
+        startPreviewIfMicTabVisible(settingsStore.selectedAudioInputDeviceName);
+      });
+    }
+  },
+  { immediate: true },
+);
+
+// Esc 離開設定模式。讓位給：錄鍵中、輸入框、開著的下拉選單／對話框／選單
+const ESCAPE_YIELD_SELECTOR =
+  "input, textarea, select, [contenteditable='true'], [role='combobox'], [role='dialog'], [role='alertdialog'], [role='listbox'], [role='menu']";
+function handleEscapeKey(event: KeyboardEvent) {
+  if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+  if (isRecording.value) return;
+  if (event.target instanceof Element && event.target.closest(ESCAPE_YIELD_SELECTOR)) return;
+  if (document.querySelector("[role='dialog'], [role='alertdialog'], [role='listbox'], [role='menu']")) return;
+  emit("exit");
+}
+
 onMounted(async () => {
-  // F5 fix: 先載入裝置列表，完成後再啟動預覽（避免 cpal 並行 host 查詢）
-  void loadAudioInputDeviceList().then(() => {
-    void startPreview(settingsStore.selectedAudioInputDeviceName);
-  });
+  window.addEventListener("keydown", handleEscapeKey);
   selectedPromptMode.value = settingsStore.promptMode;
   promptInput.value = settingsStore.getAiPrompt();
   isPresetDirty.value = false;
@@ -987,6 +1022,8 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  isViewUnmounted = true;
+  window.removeEventListener("keydown", handleEscapeKey);
   void stopPreview();
   stopKeyRecording();
   hotkeyFeedback.clearTimer();
@@ -1018,7 +1055,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="p-6 space-y-6 text-foreground">
     <!-- 關於 SayIt -->
-    <Card>
+    <Card v-if="tab === 'about'">
       <CardHeader class="border-b border-border">
         <CardTitle class="text-base">{{ $t("settings.about.title") }}</CardTitle>
       </CardHeader>
@@ -1028,24 +1065,24 @@ onBeforeUnmount(() => {
             {{ $t("settings.about.description") }}
           </p>
           <p class="text-sm text-muted-foreground">
-            {{ $t("settings.about.author") }}<a href="https://jackle.pro" target="_blank" rel="noopener noreferrer" class="font-medium text-foreground hover:text-primary transition-colors">Jackle Chen</a>
+            {{ $t("settings.about.author") }}<a href="https://jackle.pro" target="_blank" rel="noopener noreferrer" class="font-medium text-foreground hover:text-link transition-colors">Jackle Chen</a>
           </p>
         </div>
 
         <div class="flex flex-wrap gap-x-4 gap-y-2">
-          <a href="https://jackle.pro" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-primary transition-colors">
+          <a href="https://jackle.pro" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-link transition-colors">
             <Globe class="size-4" />
             <span>{{ $t("settings.about.website") }}</span>
           </a>
-          <a href="https://www.facebook.com/jackle45" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-primary transition-colors">
+          <a href="https://www.facebook.com/jackle45" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-link transition-colors">
             <Facebook class="size-4" />
             <span>Facebook</span>
           </a>
-          <a href="https://www.instagram.com/jackle9527" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-primary transition-colors">
+          <a href="https://www.instagram.com/jackle9527" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-link transition-colors">
             <Instagram class="size-4" />
             <span>Instagram</span>
           </a>
-          <a href="https://www.threads.com/@jackle9527" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-primary transition-colors">
+          <a href="https://www.threads.com/@jackle9527" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-link transition-colors">
             <AtSign class="size-4" />
             <span>Threads</span>
           </a>
@@ -1054,11 +1091,11 @@ onBeforeUnmount(() => {
         <Separator />
 
         <div class="flex flex-wrap gap-x-4 gap-y-2">
-          <a href="https://github.com/chenjackle45/SayIt" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-primary transition-colors">
+          <a href="https://github.com/chenjackle45/SayIt" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-link transition-colors">
             <Github class="size-4" />
             <span>{{ $t("settings.about.sourceCode") }}</span>
           </a>
-          <a href="https://github.com/chenjackle45/SayIt/issues" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-primary transition-colors">
+          <a href="https://github.com/chenjackle45/SayIt/issues" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-link transition-colors">
             <CircleAlert class="size-4" />
             <span>{{ $t("settings.about.reportIssue") }}</span>
           </a>
@@ -1067,7 +1104,7 @@ onBeforeUnmount(() => {
     </Card>
 
     <!-- 快捷鍵設定 -->
-    <Card>
+    <Card v-if="tab === 'hotkey'">
       <CardHeader class="border-b border-border">
         <CardTitle class="text-base">{{ $t("settings.hotkey.title") }}</CardTitle>
       </CardHeader>
@@ -1075,31 +1112,27 @@ onBeforeUnmount(() => {
         <!-- 簡易 / 自訂 模式切換 -->
         <div class="flex items-center justify-between">
           <Label>{{ $t("settings.hotkey.triggerKeyMode") }}</Label>
-          <div class="flex rounded-lg border border-border overflow-hidden">
-            <button
+          <div class="flex rounded-lg border border-border overflow-hidden" role="group">
+            <Button
               type="button"
-              class="px-4 py-2 text-sm font-medium transition-colors"
-              :class="
-                !isCustomMode
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:bg-accent'
-              "
+              size="sm"
+              :variant="!isCustomMode ? 'default' : 'ghost'"
+              class="rounded-none"
+              :aria-pressed="!isCustomMode"
               @click="switchToPreset"
             >
               {{ $t("settings.hotkey.preset") }}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              class="px-4 py-2 text-sm font-medium transition-colors"
-              :class="
-                isCustomMode
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:bg-accent'
-              "
+              size="sm"
+              :variant="isCustomMode ? 'default' : 'ghost'"
+              class="rounded-none"
+              :aria-pressed="isCustomMode"
               @click="switchToCustom"
             >
               {{ $t("settings.hotkey.custom") }}
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -1116,7 +1149,7 @@ onBeforeUnmount(() => {
             <SelectContent>
               <SelectItem
                 v-for="opt in triggerKeyOptions"
-                :key="opt.value"
+                :key="`${opt.value}-${$i18n.locale}`"
                 :value="opt.value"
               >
                 {{ opt.label }}
@@ -1177,8 +1210,7 @@ onBeforeUnmount(() => {
             <Transition name="fade">
               <p
                 v-if="reportFeedback.message.value !== ''"
-                class="text-sm"
-                :class="reportFeedback.type.value === 'success' ? 'text-green-400' : 'text-red-400'"
+                class="text-sm text-destructive"
               >
                 {{ reportFeedback.message.value }}
               </p>
@@ -1189,31 +1221,27 @@ onBeforeUnmount(() => {
         <!-- 觸發模式 -->
         <div class="flex items-center justify-between">
           <Label for="trigger-mode">{{ $t("settings.hotkey.triggerMode") }}</Label>
-          <div class="flex rounded-lg border border-border overflow-hidden">
-            <button
+          <div class="flex rounded-lg border border-border overflow-hidden" role="group">
+            <Button
               type="button"
-              class="px-4 py-2 text-sm font-medium transition-colors"
-              :class="
-                settingsStore.triggerMode === 'hold'
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:bg-accent'
-              "
+              size="sm"
+              :variant="settingsStore.triggerMode === 'hold' ? 'default' : 'ghost'"
+              class="rounded-none"
+              :aria-pressed="settingsStore.triggerMode === 'hold'"
               @click="handleTriggerModeChange('hold')"
             >
-              Hold
-            </button>
-            <button
+              {{ $t("settings.hotkey.modeHold") }}
+            </Button>
+            <Button
               type="button"
-              class="px-4 py-2 text-sm font-medium transition-colors"
-              :class="
-                settingsStore.triggerMode === 'toggle'
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:bg-accent'
-              "
+              size="sm"
+              :variant="settingsStore.triggerMode === 'toggle' ? 'default' : 'ghost'"
+              class="rounded-none"
+              :aria-pressed="settingsStore.triggerMode === 'toggle'"
               @click="handleTriggerModeChange('toggle')"
             >
-              Toggle
-            </button>
+              {{ $t("settings.hotkey.modeToggle") }}
+            </Button>
           </div>
         </div>
 
@@ -1236,12 +1264,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="hotkeyFeedback.message.value !== ''"
-            class="text-sm"
-            :class="
-              hotkeyFeedback.type.value === 'success'
-                ? 'text-green-400'
-                : 'text-red-400'
-            "
+            class="text-sm text-destructive"
           >
             {{ hotkeyFeedback.message.value }}
           </p>
@@ -1250,7 +1273,7 @@ onBeforeUnmount(() => {
     </Card>
 
     <!-- 語音轉錄：金鑰 → 模型｜語言 → 測試連線（設計 A，金鑰跟著功能走） -->
-    <Card>
+    <Card v-if="tab === 'ai'">
       <CardHeader class="border-b border-border">
         <CardTitle class="text-base">{{ $t("settings.stt.title") }}</CardTitle>
       </CardHeader>
@@ -1283,7 +1306,7 @@ onBeforeUnmount(() => {
 
           <p
             v-if="shouldShowOnboardingHint"
-            class="rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-sm text-blue-200"
+            class="rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-sm text-foreground"
           >
             {{ $t("settings.apiKey.onboarding") }}
           </p>
@@ -1319,10 +1342,7 @@ onBeforeUnmount(() => {
             <transition name="feedback-fade">
               <p
                 v-if="apiKeyFeedback.message.value !== ''"
-                class="text-sm"
-                :class="
-                  apiKeyFeedback.type.value === 'success' ? 'text-green-400' : 'text-red-400'
-                "
+                class="text-sm text-destructive"
               >
                 {{ apiKeyFeedback.message.value }}
               </p>
@@ -1385,7 +1405,7 @@ onBeforeUnmount(() => {
               <SelectContent>
                 <SelectItem
                   v-for="opt in TRANSCRIPTION_LANGUAGE_OPTIONS"
-                  :key="opt.locale"
+                  :key="`${opt.locale}-${$i18n.locale}`"
                   :value="opt.locale"
                 >
                   {{ opt.locale === 'auto' ? $t('settings.app.autoDetect') : opt.displayName }}
@@ -1404,8 +1424,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="whisperModelFeedback.message.value !== ''"
-            class="text-sm"
-            :class="whisperModelFeedback.type.value === 'success' ? 'text-green-400' : 'text-red-400'"
+            class="text-sm text-destructive"
           >
             {{ whisperModelFeedback.message.value }}
           </p>
@@ -1414,12 +1433,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="transcriptionLocaleFeedback.message.value !== ''"
-            class="text-sm"
-            :class="
-              transcriptionLocaleFeedback.type.value === 'success'
-                ? 'text-green-400'
-                : 'text-red-400'
-            "
+            class="text-sm text-destructive"
           >
             {{ transcriptionLocaleFeedback.message.value }}
           </p>
@@ -1428,7 +1442,7 @@ onBeforeUnmount(() => {
     </Card>
 
     <!-- 文字整理：服務 → 金鑰 → 測試連線 → 模型 -->
-    <Card>
+    <Card v-if="tab === 'ai'">
       <CardHeader class="border-b border-border">
         <CardTitle class="text-base">{{ $t("settings.llm.title") }}</CardTitle>
       </CardHeader>
@@ -1575,8 +1589,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="providerFeedback.message.value !== ''"
-            class="text-sm"
-            :class="providerFeedback.type.value === 'success' ? 'text-green-400' : 'text-red-400'"
+            class="text-sm text-destructive"
           >
             {{ providerFeedback.message.value }}
           </p>
@@ -1618,8 +1631,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="llmModelFeedback.message.value !== ''"
-            class="text-sm"
-            :class="llmModelFeedback.type.value === 'success' ? 'text-green-400' : 'text-red-400'"
+            class="text-sm text-destructive"
           >
             {{ llmModelFeedback.message.value }}
           </p>
@@ -1628,7 +1640,7 @@ onBeforeUnmount(() => {
     </Card>
 
     <!-- AI 整理 Prompt -->
-    <Card>
+    <Card v-if="tab === 'ai'">
       <CardHeader class="border-b border-border">
         <CardTitle class="text-base">{{ $t("settings.prompt.title") }}</CardTitle>
       </CardHeader>
@@ -1711,12 +1723,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="promptFeedback.message.value !== ''"
-            class="text-sm"
-            :class="
-              promptFeedback.type.value === 'success'
-                ? 'text-green-400'
-                : 'text-red-400'
-            "
+            class="text-sm text-destructive"
           >
             {{ promptFeedback.message.value }}
           </p>
@@ -1725,7 +1732,7 @@ onBeforeUnmount(() => {
     </Card>
 
     <!-- 短文字門檻 -->
-    <Card>
+    <Card v-if="tab === 'ai'">
       <CardHeader class="border-b border-border">
         <CardTitle class="text-base">{{ $t("settings.threshold.title") }}</CardTitle>
       </CardHeader>
@@ -1763,12 +1770,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="enhancementThresholdFeedback.message.value !== ''"
-            class="text-sm"
-            :class="
-              enhancementThresholdFeedback.type.value === 'success'
-                ? 'text-green-400'
-                : 'text-red-400'
-            "
+            class="text-sm text-destructive"
           >
             {{ enhancementThresholdFeedback.message.value }}
           </p>
@@ -1777,7 +1779,7 @@ onBeforeUnmount(() => {
     </Card>
 
     <!-- 智慧字典學習（macOS: AXUIElement；Windows: UI Automation） -->
-    <Card>
+    <Card v-if="tab === 'ai'">
       <CardHeader class="border-b border-border">
         <CardTitle class="text-base">{{ $t("settings.smartDictionary.title") }}</CardTitle>
       </CardHeader>
@@ -1802,12 +1804,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="smartDictionaryFeedback.message.value !== ''"
-            class="text-sm"
-            :class="
-              smartDictionaryFeedback.type.value === 'success'
-                ? 'text-green-400'
-                : 'text-red-400'
-            "
+            class="text-sm text-destructive"
           >
             {{ smartDictionaryFeedback.message.value }}
           </p>
@@ -1816,7 +1813,7 @@ onBeforeUnmount(() => {
     </Card>
 
     <!-- 輸入裝置 -->
-    <Card>
+    <Card v-if="tab === 'mic'">
       <CardHeader class="border-b border-border">
         <CardTitle class="text-base">{{ $t("settings.audioInput.title") }}</CardTitle>
       </CardHeader>
@@ -1835,7 +1832,7 @@ onBeforeUnmount(() => {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="_default">
+                <SelectItem :key="$i18n.locale" value="_default">
                   {{
                     defaultInputDeviceName
                       ? $t("settings.audioInput.systemDefaultWithDevice", {
@@ -1857,6 +1854,7 @@ onBeforeUnmount(() => {
               variant="outline"
               size="icon"
               :disabled="isRefreshingDeviceList"
+              :aria-label="$t('settings.audioInput.refresh')"
               @click="handleRefreshAudioInputDeviceList"
             >
               <RefreshCw class="h-4 w-4" :class="{ 'animate-spin': isRefreshingDeviceList }" />
@@ -1883,8 +1881,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="audioInputFeedback.message.value !== ''"
-            class="text-sm"
-            :class="audioInputFeedback.type.value === 'success' ? 'text-green-400' : 'text-destructive'"
+            class="text-sm text-destructive"
           >
             {{ audioInputFeedback.message.value }}
           </p>
@@ -1893,7 +1890,7 @@ onBeforeUnmount(() => {
     </Card>
 
     <!-- 錄音儲存管理 -->
-    <Card>
+    <Card v-if="tab === 'advanced'">
       <CardHeader class="border-b border-border">
         <CardTitle class="text-base">{{ $t("settings.recording.title") }}</CardTitle>
       </CardHeader>
@@ -1963,12 +1960,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="recordingCleanupFeedback.message.value !== ''"
-            class="text-sm"
-            :class="
-              recordingCleanupFeedback.type.value === 'success'
-                ? 'text-green-400'
-                : 'text-red-400'
-            "
+            class="text-sm text-destructive"
           >
             {{ recordingCleanupFeedback.message.value }}
           </p>
@@ -1977,7 +1969,7 @@ onBeforeUnmount(() => {
     </Card>
 
     <!-- 應用程式 -->
-    <Card>
+    <Card v-if="tab === 'general'">
       <CardHeader class="border-b border-border">
         <CardTitle class="text-base">{{ $t("settings.app.title") }}</CardTitle>
       </CardHeader>
@@ -1995,7 +1987,7 @@ onBeforeUnmount(() => {
             <SelectContent>
               <SelectItem
                 v-for="mode in THEME_MODE_VALUES"
-                :key="mode"
+                :key="`${mode}-${$i18n.locale}`"
                 :value="mode"
               >
                 {{ $t(`settings.app.theme_${mode}`) }}
@@ -2007,12 +1999,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="themeFeedback.message.value !== ''"
-            class="text-sm"
-            :class="
-              themeFeedback.type.value === 'success'
-                ? 'text-green-400'
-                : 'text-destructive'
-            "
+            class="text-sm text-destructive"
           >
             {{ themeFeedback.message.value }}
           </p>
@@ -2043,12 +2030,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="localeFeedback.message.value !== ''"
-            class="text-sm"
-            :class="
-              localeFeedback.type.value === 'success'
-                ? 'text-green-400'
-                : 'text-red-400'
-            "
+            class="text-sm text-destructive"
           >
             {{ localeFeedback.message.value }}
           </p>
@@ -2071,12 +2053,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="muteOnRecordingFeedback.message.value !== ''"
-            class="text-sm"
-            :class="
-              muteOnRecordingFeedback.type.value === 'success'
-                ? 'text-green-400'
-                : 'text-red-400'
-            "
+            class="text-sm text-destructive"
           >
             {{ muteOnRecordingFeedback.message.value }}
           </p>
@@ -2111,12 +2088,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="copyTranscriptionToClipboardFeedback.message.value !== ''"
-            class="text-sm"
-            :class="
-              copyTranscriptionToClipboardFeedback.type.value === 'success'
-                ? 'text-green-400'
-                : 'text-red-400'
-            "
+            class="text-sm text-destructive"
           >
             {{ copyTranscriptionToClipboardFeedback.message.value }}
           </p>
@@ -2139,12 +2111,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="soundFeedbackFeedback.message.value !== ''"
-            class="text-sm"
-            :class="
-              soundFeedbackFeedback.type.value === 'success'
-                ? 'text-green-400'
-                : 'text-red-400'
-            "
+            class="text-sm text-destructive"
           >
             {{ soundFeedbackFeedback.message.value }}
           </p>
@@ -2169,12 +2136,7 @@ onBeforeUnmount(() => {
           <transition name="feedback-fade">
             <p
               v-if="hideDockIconFeedback.message.value !== ''"
-              class="text-sm"
-              :class="
-                hideDockIconFeedback.type.value === 'success'
-                  ? 'text-green-400'
-                  : 'text-red-400'
-              "
+              class="text-sm text-destructive"
             >
               {{ hideDockIconFeedback.message.value }}
             </p>
@@ -2199,12 +2161,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="autoStartFeedback.message.value !== ''"
-            class="text-sm"
-            :class="
-              autoStartFeedback.type.value === 'success'
-                ? 'text-green-400'
-                : 'text-red-400'
-            "
+            class="text-sm text-destructive"
           >
             {{ autoStartFeedback.message.value }}
           </p>
@@ -2227,12 +2184,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="startHiddenFeedback.message.value !== ''"
-            class="text-sm"
-            :class="
-              startHiddenFeedback.type.value === 'success'
-                ? 'text-green-400'
-                : 'text-red-400'
-            "
+            class="text-sm text-destructive"
           >
             {{ startHiddenFeedback.message.value }}
           </p>
@@ -2241,7 +2193,7 @@ onBeforeUnmount(() => {
     </Card>
 
     <!-- 進階：除錯記錄（Debug Log）-->
-    <Card>
+    <Card v-if="tab === 'advanced'">
       <CardHeader class="border-b border-border">
         <CardTitle class="text-base flex items-center gap-2">
           <Bug class="h-4 w-4" />
@@ -2275,12 +2227,7 @@ onBeforeUnmount(() => {
         <transition name="feedback-fade">
           <p
             v-if="debugLogFeedback.message.value !== ''"
-            class="text-sm"
-            :class="
-              debugLogFeedback.type.value === 'success'
-                ? 'text-green-400'
-                : 'text-destructive'
-            "
+            class="text-sm text-destructive"
           >
             {{ debugLogFeedback.message.value }}
           </p>

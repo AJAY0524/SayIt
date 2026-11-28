@@ -26,6 +26,8 @@
       "record": "錄製",
       "systemKeyHint": "Fn、媒體鍵等系統鍵請使用簡易模式",
       "triggerMode": "觸發模式",
+      "modeHold": "按住",
+      "modeToggle": "切換",
       "holdDescription": "按住錄音，放開停止",
       "toggleDescription": "按一下開始，再按停止",
       "updated": "觸發鍵已更新",
@@ -236,16 +238,7 @@
     "totalTranscriptions": "總使用次數",
     "transcriptionUnit": "次",
     "avgCharacters": "平均每次字數",
-    "dailyQuota": "今日剩餘免費額度",
     "dailyQuotaDetail": "今日剩餘免費額度明細",
-    "usageTrend": "每日使用趨勢",
-    "lastNDays": "最近 {days} 天",
-    "recentTranscriptions": "最近轉錄",
-    "viewAll": "查看全部",
-    "emptyState": "開始使用語音輸入，統計數據將在此顯示",
-    "aiEnhanced": "AI 整理",
-    "usageCount": "使用次數",
-    "noRecords": "尚無使用記錄",
     "quotaWhisperRequests": "Whisper {used}/{limit} 次",
     "quotaAudio": "音訊 {used}/{limit}",
     "quotaLlmRequests": "LLM {used}/{limit} 次",
@@ -264,8 +257,6 @@
     "loading": "載入中...",
     "noResults": "找不到符合「{query}」的記錄",
     "emptyState": "尚無轉錄記錄，開始使用語音輸入吧！",
-    "enhancedText": "整理後文字",
-    "rawText": "原始文字",
     "recordingLabel": "錄音：",
     "transcriptionLabel": "轉錄：",
     "aiLabel": "AI：",
@@ -288,6 +279,42 @@
     "reEnhanceFailed": "重新整理失敗，請稍後再試",
     "reEnhanceDrift": "整理結果與原文差異過大，已保留原結果"
   },
+  "records": {
+    "statToday": "今天 {count} 句・{chars} 字",
+    "statWeek": "本週 {chars} 字",
+    "quotaLeft": "免費額度 剩 {pct}",
+    "savedTotal": "累計約省下 {time}",
+    "savedHint": "依每分鐘打 40 字估算，扣掉說話時間",
+    "cumulative": "累計",
+    "today": "今天",
+    "yesterday": "昨天",
+    "retry": "重試",
+    "failedHint": "錄音還在，可以播放或重試。",
+    "failedNoAudio": "錄音檔已不在，這筆無法重試。",
+    "viewEnhanced": "整理後",
+    "viewRaw": "原文",
+    "contentVersion": "內容版本",
+    "moreActions": "更多動作",
+    "listLabel": "記錄清單，用上下鍵移動、Enter 複製",
+    "selectHint": "選一筆記錄看細節",
+    "copyRaw": "複製原文",
+    "toggleDetail": "顯示或隱藏細節",
+    "retryLoad": "重試載入",
+    "deleted": "已刪除",
+    "retranscribed": "已重新辨識",
+    "reEnhanced": "已重新整理"
+  },
+  "preferences": {
+    "back": "返回",
+    "tabs": {
+      "general": "一般",
+      "hotkey": "快捷鍵",
+      "ai": "轉錄與整理",
+      "mic": "麥克風",
+      "advanced": "進階",
+      "about": "關於"
+    }
+  },
   "dictionary": {
     "termCount": "{count} 詞彙",
     "inputPlaceholder": "輸入新詞彙...",
@@ -295,6 +322,12 @@
     "add": "新增",
     "added": "已新增「{term}」",
     "removed": "已刪除「{term}」",
+    "updated": "已將「{from}」改為「{to}」",
+    "searchPlaceholder": "搜尋詞彙…",
+    "noSearchResults": "沒有符合的詞",
+    "edit": "編輯",
+    "save": "儲存",
+    "cancel": "取消",
     "loading": "載入中...",
     "emptyState": "尚無自訂詞彙，新增常用術語以提升辨識率",
     "termHeader": "詞彙",
@@ -355,8 +388,15 @@
     "commandMode": "指令",
     "targetChanged": "輸入位置已改變，尚未貼上",
     "pasteBack": "貼回原位置",
-    "pasteBackFailed": "切不回原位置，可從選單列「最近紀錄」複製",
-    "cancelRecording": "取消錄音"
+    "pasteBackFailed": "切不回原位置，可從選單列「最近說的話」複製",
+    "cancelRecording": "取消錄音",
+    "hud": {
+      "transcribing": "轉錄中",
+      "enhancingWithMode": "整理中・{mode}",
+      "editing": "編輯中",
+      "pasted": "已貼上・{count} 字",
+      "failedGoRetry": "辨識失敗・到記錄重試"
+    }
   },
   "errors": {
     "databaseInitFailed": "資料庫初始化失敗，歷史記錄暫時無法使用。請重新啟動應用程式。",
@@ -417,11 +457,10 @@
   },
   "mainApp": {
     "nav": {
-      "dashboard": "儀表板",
-      "history": "歷史記錄",
-      "dictionary": "自訂字典",
-      "settings": "設定",
-      "guide": "功能介紹"
+      "guide": "功能介紹",
+      "records": "記錄",
+      "words": "詞庫",
+      "preferences": "偏好設定"
     },
     "update": {
       "installFailed": "安裝失敗，請手動下載更新",
@@ -453,11 +492,17 @@
     },
     "upgradeNotice": {
       "title": "SayIt 更新摘要",
-      "item1": "Windows 用 Alt／Shift 觸發不再多打一個 C：選了字也能正常進編輯模式，貼上時不會再打開選單列",
-      "item2": "AI 整理更穩：講中文不會再被誤判差異過大、不會被翻成介面語言；字典手動加的詞會優先使用",
-      "item3": "AI 模型清單更新：Groq、Gemini 的預設模型換成較新的版本，原本選的模型若已下架會自動換成同一家的替代；OpenAI、Anthropic 新增較便宜的新模型",
-      "item4": "Anthropic（Claude）恢復可用：之前金鑰正確卻顯示「無效或已過期」、AI 整理一直退回原文，現在測試連線和整理都能正常運作",
+      "item1": "主視窗改版：記錄頁合併了儀表板與歷史，可直接搜尋，用 ↑↓ 選一句、按 Enter 複製",
+      "item2": "偏好設定改成獨立的設定模式：六個分類一目了然，按 ⌘／Ctrl＋逗號直接打開，按 Esc 回到原本的頁面",
+      "item3": "錄音浮窗說得更清楚：轉錄中、整理中（目前模式）、已貼上幾個字；辨識失敗時會提示到記錄頁重試",
+      "item4": "選單列（Windows 為系統匣）圖示可直接複製最近 5 句；儲存、刪除等成功訊息改從右下角淡出",
       "dismiss": "了解"
+    },
+    "status": {
+      "ready": "就緒",
+      "needsApiKey": "尚未設定 API 金鑰",
+      "holdToTalk": "按住說話",
+      "pressToTalk": "按一下開始說話"
     }
   },
   "featureGuide": {
@@ -496,5 +541,10 @@
       "title": "歷史記錄",
       "description": "所有轉錄結果都會保存，可搜尋、複製文字、刪除記錄，也可以重新播放錄音檔。"
     }
+  },
+  "tray": {
+    "recentHint": "最近說的話・點一下複製",
+    "openMain": "開啟 SayIt",
+    "quit": "結束 SayIt"
   }
 }
