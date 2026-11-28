@@ -978,9 +978,9 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
         "paste_text",
         { text: params.text, restoreClipboard },
       );
-      isRecording.value = false;
       // macOS：輸入目標已換（別的 App 或輸入框），Rust 沒有貼上、也沒碰剪貼簿；
-      // 這裡直接切回原位置貼上。顯示「已貼回原處」＋「複製」按鈕，切不回去才改提示尚未貼上
+      // 這裡直接切回原位置貼上（最多約 1 秒，期間 isRecording 保持為真，避免此時又開始新錄音）。
+      // 顯示「已貼回原處」＋「複製」按鈕，切不回去才改提示無法貼回
       let isPasted = true;
       if (pasteOutcome === "targetChanged") {
         const backOutcome = await pasteBackToOriginalTarget(
@@ -988,16 +988,21 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
           restoreClipboard,
         );
         isPasted = backOutcome === "pasted";
-        copyFallbackText.value = params.text;
-        isCopyFallbackCopied.value = false;
-        if (isPasted) pastedCharacterCount.value = params.text.length;
-        transitionTo(
-          "success",
-          t(isPasted ? "voiceFlow.pastedBack" : "voiceFlow.pasteBackUnavailable"),
-          COPY_FALLBACK_DISPLAY_DURATION_MS,
-        );
-        if (isPasted) startQualityMonitorAfterPaste();
+        isRecording.value = false;
+        // 等待期間使用者按了 ESC：流程已取消，HUD 與監看不再動，記錄照常儲存
+        if (!isAborted.value) {
+          copyFallbackText.value = params.text;
+          isCopyFallbackCopied.value = false;
+          if (isPasted) pastedCharacterCount.value = params.text.length;
+          transitionTo(
+            "success",
+            t(isPasted ? "voiceFlow.pastedBack" : "voiceFlow.pasteBackUnavailable"),
+            COPY_FALLBACK_DISPLAY_DURATION_MS,
+          );
+          if (isPasted) startQualityMonitorAfterPaste();
+        }
       } else {
+        isRecording.value = false;
         pastedCharacterCount.value = params.text.length;
         transitionTo("success", params.successMessage);
         startQualityMonitorAfterPaste();
@@ -1016,7 +1021,7 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
 
       // 修正偵測（fire-and-forget，需 LLM API key）；沒貼上就沒有可監看的欄位
       const llmApiKey = settingsStore.getLlmApiKey();
-      if (llmApiKey && isPasted) {
+      if (llmApiKey && isPasted && !isAborted.value) {
         startCorrectionDetectionFlow(params.text, params.record.id, llmApiKey);
       }
     } catch (pasteError) {
@@ -1131,6 +1136,8 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
 
   function applyDoubleTapModeSwitch() {
     isRecording.value = false;
+    // 這輪錄音已被雙擊靜默取消，顯示模式提示的 3 秒內 ESC 不必再攔
+    syncEscapeCapture("idle");
     // 世代 +1：這輪錄音被雙擊靜默取消，途中的選取偵測回呼全部失效
     recordingEpoch += 1;
     pendingClipboardSelectionCheck = false;

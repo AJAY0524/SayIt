@@ -1004,7 +1004,13 @@ fn start_event_tap<R: Runtime>(app_handle: AppHandle<R>, state: HotkeyListenerSt
                             let has_modifier = flags.contains(CGEventFlags::CGEventFlagCommand)
                                 || flags.contains(CGEventFlags::CGEventFlagControl)
                                 || flags.contains(CGEventFlags::CGEventFlagAlternate);
-                            if has_modifier || !escape_capture_active() {
+                            // 設定頁錄製熱鍵時 ESC 要留給錄製流程（回報 esc_reserved），不攔
+                            let is_hotkey_recording = state_escape
+                                .shared
+                                .try_lock()
+                                .map(|shared| shared.recording.is_active)
+                                .unwrap_or(false);
+                            if has_modifier || is_hotkey_recording || !escape_capture_active() {
                                 escape_swallowed_down.store(false, Ordering::SeqCst);
                                 return None;
                             }
@@ -1195,6 +1201,9 @@ mod windows_hook {
     }
 
     static CONTEXT: OnceLock<HookContext> = OnceLock::new();
+    /// 上一次 ESC 按下是否被攔截（`set_escape_capture`），用來配對吃掉它的放開
+    static ESC_DOWN_SWALLOWED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
 
     /// gh-30：錄製中的一般鍵（非修飾鍵）處理：ESC 拒絕、其他鍵以目前 held 擷取。
     /// 修飾鍵轉移已在 `hook_proc` 第一把鎖內消費；不再讀 `GetKeyState`
@@ -1377,6 +1386,14 @@ mod windows_hook {
                         return CallNextHookEx(None, n_code, w_param, l_param);
                     }
 
+                    // 吃掉被攔截那次 ESC 對應的放開，避免前景程式收到孤立的 keyup
+                    if kbd.vkCode == VK_ESCAPE
+                        && is_key_up
+                        && ESC_DOWN_SWALLOWED.swap(false, std::sync::atomic::Ordering::SeqCst)
+                    {
+                        return windows::Win32::Foundation::LRESULT(1);
+                    }
+
                     // ESC key: clear double-tap state, emit escape
                     if kbd.vkCode == VK_ESCAPE && is_key_down {
                         if let Ok(mut shared) = ctx.shared.try_lock() {
@@ -1390,8 +1407,10 @@ mod windows_hook {
                             .map(|shared| !shared.held_modifier_keys.is_empty())
                             .unwrap_or(false);
                         if !has_modifier && escape_capture_active() {
+                            ESC_DOWN_SWALLOWED.store(true, std::sync::atomic::Ordering::SeqCst);
                             return windows::Win32::Foundation::LRESULT(1);
                         }
+                        ESC_DOWN_SWALLOWED.store(false, std::sync::atomic::Ordering::SeqCst);
                         return CallNextHookEx(None, n_code, w_param, l_param);
                     }
 

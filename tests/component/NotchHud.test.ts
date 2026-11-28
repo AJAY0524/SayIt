@@ -27,6 +27,8 @@ const i18n = createI18n({
           pasted: "已貼上・{count} 字",
           failedGoRetry: "辨識失敗・到記錄重試",
         },
+        copy: "複製",
+        copied: "已複製",
       },
     },
   },
@@ -146,6 +148,35 @@ describe("NotchHud", () => {
 
     await wrapper.find(".retry-icon").trigger("click");
     expect(wrapper.emitted("retry")).toHaveLength(1);
+  });
+
+  it("[P0] 輸入目標已換（canCopy）：成功列顯示訊息與複製按鈕，點擊 emit copy，不顯示已貼上字數", async () => {
+    const wrapper = mountNotchHud({
+      status: "success",
+      recordingElapsedSeconds: 0,
+      message: "已貼回原處",
+      canCopy: true,
+      isCopied: false,
+    });
+
+    expect(wrapper.find(".copy-message").text()).toBe("已貼回原處");
+    expect(wrapper.find("[data-testid='hud-copy-button']").text()).toBe("複製");
+    expect(wrapper.find("[data-testid='hud-success-label']").exists()).toBe(false);
+
+    await wrapper.find("[data-testid='hud-copy-button']").trigger("click");
+    expect(wrapper.emitted("copy")).toHaveLength(1);
+  });
+
+  it("[P1] 複製按鈕按過（isCopied）改顯示已複製", () => {
+    const wrapper = mountNotchHud({
+      status: "success",
+      recordingElapsedSeconds: 0,
+      message: "已貼回原處",
+      canCopy: true,
+      isCopied: true,
+    });
+
+    expect(wrapper.find("[data-testid='hud-copy-button']").text()).toBe("已複製");
   });
 
   it("[P1] success 狀態不應帶有 notch-green-flash class（底色 flash 已移除）", () => {

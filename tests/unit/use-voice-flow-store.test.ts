@@ -580,6 +580,45 @@ describe("useVoiceFlowStore", () => {
     expect(store.isCopyFallbackCopied).toBe(true);
   });
 
+  it("[P1] 自動貼回等待期間使用者按 ESC：HUD 維持已取消、不啟動品質監看", async () => {
+    let releasePasteBack: (value: string) => void = () => {};
+    const base = createMockInvokeHandler();
+    mockInvoke.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "paste_text") return "targetChanged";
+      if (cmd === "paste_to_saved_target") {
+        return new Promise<string>((resolve) => {
+          releasePasteBack = resolve;
+        });
+      }
+      return base(cmd, args);
+    });
+    const store = useVoiceFlowStore();
+    await store.initialize();
+
+    triggerHotkeyEvent("hotkey:pressed");
+    await vi.waitFor(() => {
+      expect(store.status).toBe("recording");
+    });
+    triggerHotkeyEvent("hotkey:released");
+    await vi.waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith(
+        "paste_to_saved_target",
+        expect.anything(),
+      );
+    });
+
+    store.cancelRecording();
+    expect(store.status).toBe("cancelled");
+    releasePasteBack("pasted");
+    await vi.waitFor(() => {
+      expect(mockAddTranscription).toHaveBeenCalled();
+    });
+
+    expect(store.status).toBe("cancelled");
+    expect(store.canCopyFallback).toBe(false);
+    expect(mockInvoke).not.toHaveBeenCalledWith("start_quality_monitor");
+  });
+
   it("[P0] 辨識流程中請 Rust 攔截 ESC，結束後放開", async () => {
     const store = useVoiceFlowStore();
     await store.initialize();
