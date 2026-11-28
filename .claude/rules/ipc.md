@@ -31,6 +31,7 @@ paths:
 | `open_accessibility_settings` | `plugins/hotkey_listener.rs` | AccessibilityGuide.vue | — | `Result<(), String>` |
 | `reinitialize_hotkey_listener` | `plugins/hotkey_listener.rs` | AccessibilityGuide.vue | `app: AppHandle` | `Result<(), String>` |
 | `reset_hotkey_state` | `plugins/hotkey_listener.rs` | useVoiceFlowStore | `state: State<HotkeyListenerState>` | `()` |
+| `set_escape_capture` | `plugins/hotkey_listener.rs` | useVoiceFlowStore | `enabled: bool` | `()`（錄音、轉錄、整理、編輯中開啟：單獨按下的 ESC 只送 `escape:pressed`，不傳給前景 App；macOS 用第二個主動式 CGEventTap、Windows 在低階 hook 回 1；帶 ⌘／⌃／⌥（Windows 任一修飾鍵）的 ESC 照舊放行；開啟超過 10 分鐘自動失效；fork 自訂） |
 | `start_quality_monitor` | `plugins/keyboard_monitor.rs` | useVoiceFlowStore | `app: AppHandle` | `()` |
 | `start_correction_monitor` | `plugins/keyboard_monitor.rs` | useVoiceFlowStore | `app: AppHandle` | `()` |
 | `read_focused_text_field` | `plugins/text_field_reader.rs` | useVoiceFlowStore | — | `Result<Option<String>, String>` |

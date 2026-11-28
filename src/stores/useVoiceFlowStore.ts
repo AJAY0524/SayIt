@@ -436,6 +436,23 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
     await getAppWindow().setIgnoreCursorEvents(false);
   }
 
+  /**
+   * 辨識流程進行中（錄音、轉錄、整理、編輯）ESC 會取消流程，請 Rust 端把單獨的 ESC 吃掉，
+   * 不傳給前景 App；流程結束就放開。失敗只記錄，ESC 照舊傳給前景 App。
+   */
+  function syncEscapeCapture(nextStatus: HudStatus) {
+    const isCapturing =
+      nextStatus !== "idle" &&
+      nextStatus !== "success" &&
+      nextStatus !== "error" &&
+      nextStatus !== "cancelled";
+    invoke("set_escape_capture", { enabled: isCapturing }).catch((err) => {
+      writeErrorLog(
+        `useVoiceFlowStore: set_escape_capture failed (non-blocking): ${extractErrorMessage(err)}`,
+      );
+    });
+  }
+
   function transitionTo(
     nextStatus: HudStatus,
     nextMessage = "",
@@ -446,6 +463,7 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
     clearCollapseHideTimer();
     status.value = nextStatus;
     message.value = nextMessage;
+    syncEscapeCapture(nextStatus);
     const recordSave = nextStatus === "error" ? retryHintRecordSave : null;
     retryHintRecordSave = null;
     isRetryInRecordsHintVisible.value = false;
@@ -2331,6 +2349,7 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
   }
 
   function cleanup() {
+    void invoke("set_escape_capture", { enabled: false }).catch(() => {});
     clearAutoHideTimer();
     clearCollapseHideTimer();
     clearDelayedMuteTimer();

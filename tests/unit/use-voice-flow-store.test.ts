@@ -580,6 +580,26 @@ describe("useVoiceFlowStore", () => {
     expect(store.isCopyFallbackCopied).toBe(true);
   });
 
+  it("[P0] 辨識流程中請 Rust 攔截 ESC，結束後放開", async () => {
+    const store = useVoiceFlowStore();
+    await store.initialize();
+
+    triggerHotkeyEvent("hotkey:pressed");
+    await vi.waitFor(() => {
+      expect(store.status).toBe("recording");
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("set_escape_capture", {
+      enabled: true,
+    });
+
+    store.cancelRecording();
+    expect(store.status).toBe("cancelled");
+    const calls = mockInvoke.mock.calls.filter(
+      ([cmd]) => cmd === "set_escape_capture",
+    );
+    expect(calls[calls.length - 1][1]).toEqual({ enabled: false });
+  });
+
   it("[P0] HUD ✕ 取消錄音：停止錄音、進入已取消、不轉錄也不貼上", async () => {
     const store = useVoiceFlowStore();
     await store.initialize();
