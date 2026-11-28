@@ -576,6 +576,8 @@ describe("useVoiceFlowStore", () => {
     expect(store.status).toBe("success");
     expect(store.message).toBe("voiceFlow.pasteSuccess");
     expect(store.canPasteBack).toBe(false);
+    // HUD「已貼上・N 字」要顯示實際貼回的字數，不能沿用 0 或上一筆
+    expect(store.pastedCharacterCount).toBe("測試轉錄".length);
 
     pasteBackOutcome = "targetUnavailable";
     await recordOnce();
@@ -743,6 +745,8 @@ describe("useVoiceFlowStore", () => {
         expect.objectContaining({
           systemPrompt: "自訂 prompt 內容",
           transcriptLocale: expect.any(String),
+          // 重講取代也要帶字典說明句的語言，不能落回預設的 zh-TW
+          promptLocale: "ja",
         }),
       );
       expect(store.message).toBe("voiceFlow.replaceSuccess");

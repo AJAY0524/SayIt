@@ -922,6 +922,7 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
       );
       pendingPasteBackText.value = null;
       if (outcome === "pasted") {
+        pastedCharacterCount.value = text.length;
         transitionTo("success", t("voiceFlow.pasteSuccess"));
       } else {
         transitionTo("error", t("voiceFlow.pasteBackFailed"));
@@ -1891,6 +1892,7 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
       modelId: settingsStore.selectedLlmModelId,
       signal: abortController?.signal,
       transcriptLocale: getEffectiveTranscriptLocale(),
+      promptLocale: settingsStore.getAiPromptLocale(),
     };
 
     let enhanceResult = await cleanupTranscript(
