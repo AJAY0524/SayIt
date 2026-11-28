@@ -172,12 +172,19 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
   // 本世代的編輯模式已判定：之後才落地的探測結果不得再改寫（拒收晚到）
   let windowsSelectionDecidedEpoch = -1;
   const isRetryAttempt = ref<boolean>(false);
+  // HUD「已貼上・N 字」：實際貼上文字的字數（record.charCount 是原文長度，不可沿用）
+  const pastedCharacterCount = ref<number>(0);
+  // HUD「辨識失敗・到記錄重試」：只給「剛存了失敗記錄且有錄音」的那一次錯誤，且等記錄真的存進 DB 才顯示
+  // （先顯示具體錯誤）。不能用 canRetry 判斷——錯誤停留期間收到的其他錯誤會沿用舊的重送狀態
+  let retryHintRecordSave: Promise<boolean> | null = null;
+  let hudTransitionCount = 0;
+  const isRetryInRecordsHintVisible = ref<boolean>(false);
+
   /** 輸入目標已換、等待「貼回原位置」的文字；null 表示沒有待貼回（fork 自訂） */
   const pendingPasteBackText = ref<string | null>(null);
   const canPasteBack = computed<boolean>(
     () => status.value === "success" && pendingPasteBackText.value !== null,
   );
-
   const canRetry = computed<boolean>(
     () =>
       status.value === "error" &&
@@ -289,12 +296,25 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
     isRepositioning = false;
   }
 
+  // gh-88／gh-70：Windows 最上層只在啟動時設一次、被其他程式蓋過就不補回，每次顯示後重設；失敗不擋錄音
+  async function reassertHudTopmost() {
+    if (!isWindowsPlatform()) return;
+    try {
+      await invoke("reassert_hud_topmost");
+    } catch (err) {
+      writeErrorLog(
+        `useVoiceFlowStore: reassert_hud_topmost failed (non-blocking): ${extractErrorMessage(err)}`,
+      );
+    }
+  }
+
   async function showHud() {
     clearLearnedHideTimer();
     const window = getAppWindow();
     lastMonitorKey = "";
     await repositionHudToCurrentMonitor();
     await window.show();
+    await reassertHudTopmost();
     await window.setIgnoreCursorEvents(true);
     startMonitorPolling();
   }
@@ -352,15 +372,17 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
 
   async function saveTranscriptionRecord(
     record: TranscriptionRecord,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const historyStore = useHistoryStore();
     try {
       await historyStore.addTranscription(record);
+      return true;
     } catch (err) {
       writeErrorLog(
         `useVoiceFlowStore: addTranscription failed: ${extractErrorMessage(err)}`,
       );
       captureError(err, { source: "voice-flow", step: "save-transcription" });
+      return false;
     }
   }
 
@@ -424,6 +446,15 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
     clearCollapseHideTimer();
     status.value = nextStatus;
     message.value = nextMessage;
+    const recordSave = nextStatus === "error" ? retryHintRecordSave : null;
+    retryHintRecordSave = null;
+    isRetryInRecordsHintVisible.value = false;
+    const transitionId = ++hudTransitionCount;
+    if (recordSave) {
+      void recordSave.then((isSaved) => {
+        if (isSaved && hudTransitionCount === transitionId) isRetryInRecordsHintVisible.value = true;
+      });
+    }
     emitVoiceFlowStateChanged(nextStatus, nextMessage);
 
     if (nextStatus === "idle") {
@@ -829,6 +860,7 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
                       clearLearnedHideTimer();
                       const appWindow = getAppWindow();
                       await appWindow.show();
+                      await reassertHudTopmost();
                       await appWindow.setIgnoreCursorEvents(true);
                       learnedHideTimer = setTimeout(() => {
                         learnedHideTimer = null;
@@ -890,6 +922,7 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
       );
       pendingPasteBackText.value = null;
       if (outcome === "pasted") {
+        pastedCharacterCount.value = text.length;
         transitionTo("success", t("voiceFlow.pasteSuccess"));
       } else {
         transitionTo("error", t("voiceFlow.pasteBackFailed"));
@@ -924,7 +957,7 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
       );
       isRecording.value = false;
       // macOS：輸入目標已換（別的 App 或輸入框），Rust 沒有貼上、也沒碰剪貼簿；
-      // HUD 顯示「貼回原位置」按鈕，文字另可從選單列「最近紀錄」取回
+      // HUD 顯示「貼回原位置」按鈕，文字另可從選單列「最近說的話」取回
       const isTargetChanged = pasteOutcome === "targetChanged";
       if (isTargetChanged) {
         pendingPasteBackText.value = params.text;
@@ -934,6 +967,7 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
           TARGET_CHANGED_DISPLAY_DURATION_MS,
         );
       } else {
+        pastedCharacterCount.value = params.text.length;
         transitionTo("success", params.successMessage);
         startQualityMonitorAfterPaste();
       }
@@ -1088,7 +1122,8 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
       nextMode === "minimal"
         ? t("settings.prompt.modeMinimal")
         : t("settings.prompt.modeActive");
-    modeSwitchLabel.value = modeLabel;
+    // C3：HUD 說「已切換至〇〇模式」（第二行顯示）
+    modeSwitchLabel.value = t("voiceFlow.modeSwitched", { mode: modeLabel });
     clearModeSwitchLabelTimer();
 
     // Show HUD with mode-switch visual
@@ -1403,12 +1438,13 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
           audioFilePath,
           status: "failed",
         });
-        void saveTranscriptionRecord(failedRecord);
+        const failedRecordSave = saveTranscriptionRecord(failedRecord);
 
         // 設定重送狀態（空轉錄：主要重送目標）
         if (audioFilePath) {
           lastFailedTranscriptionId.value = transcriptionId;
           lastFailedAudioFilePath.value = audioFilePath;
+          retryHintRecordSave = failedRecordSave;
           lastFailedRecordingDurationMs.value = recordingDurationMs;
           lastFailedPeakEnergyLevel.value = peakEnergyLevel;
           lastFailedRmsEnergyLevel.value = rmsEnergyLevel;
@@ -1451,12 +1487,13 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
           audioFilePath,
           status: "failed",
         });
-        void saveTranscriptionRecord(failedRecord);
+        const failedRecordSave = saveTranscriptionRecord(failedRecord);
 
         // 設定重送狀態
         if (audioFilePath) {
           lastFailedTranscriptionId.value = transcriptionId;
           lastFailedAudioFilePath.value = audioFilePath;
+          retryHintRecordSave = failedRecordSave;
           lastFailedRecordingDurationMs.value = recordingDurationMs;
           lastFailedPeakEnergyLevel.value = peakEnergyLevel;
           lastFailedRmsEnergyLevel.value = rmsEnergyLevel;
@@ -1530,6 +1567,7 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
             modelId: settingsStore.selectedLlmModelId,
             signal: abortController?.signal,
             transcriptLocale: getEffectiveTranscriptLocale(),
+            promptLocale: settingsStore.getAiPromptLocale(),
           };
 
           let enhanceResult = await cleanupTranscript(
@@ -1681,11 +1719,12 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
           audioFilePath,
           status: "failed",
         });
-        void saveTranscriptionRecord(failedRecord);
+        const failedRecordSave = saveTranscriptionRecord(failedRecord);
 
         // 設定重送狀態（API 錯誤：暫時性問題，重送有意義）
         lastFailedTranscriptionId.value = transcriptionId;
         lastFailedAudioFilePath.value = audioFilePath;
+        retryHintRecordSave = failedRecordSave;
         lastFailedRecordingDurationMs.value = recordingDurationMs;
         lastFailedPeakEnergyLevel.value = peakEnergyLevel;
         lastFailedRmsEnergyLevel.value = rmsEnergyLevel;
@@ -1853,6 +1892,7 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
       modelId: settingsStore.selectedLlmModelId,
       signal: abortController?.signal,
       transcriptLocale: getEffectiveTranscriptLocale(),
+      promptLocale: settingsStore.getAiPromptLocale(),
     };
 
     let enhanceResult = await cleanupTranscript(
@@ -2022,6 +2062,7 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
               modelId: settingsStore.selectedLlmModelId,
               signal: abortController?.signal,
               transcriptLocale: getEffectiveTranscriptLocale(),
+              promptLocale: settingsStore.getAiPromptLocale(),
             },
           );
           if (isAborted.value) return;
@@ -2304,6 +2345,8 @@ export const useVoiceFlowStore = defineStore("voice-flow", () => {
     handlePasteBack,
     /** HUD ✕ 按鈕取消錄音，與 ESC 走同一條中止流程（fork 自訂） */
     cancelRecording: handleEscapeAbort,
+    pastedCharacterCount,
+    isRetryInRecordsHintVisible,
     modeSwitchLabel,
     isEditMode,
     initialize,

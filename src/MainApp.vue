@@ -2,19 +2,25 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  ArrowLeft,
+  AudioLines,
   BookOpen,
   ExternalLink,
-  FileText,
-  LayoutDashboard,
-  Lightbulb,
+  Info,
+  Keyboard,
+  Mic,
   Settings,
+  SlidersHorizontal,
+  Sparkles,
 } from "lucide-vue-next";
 import { useI18n } from "vue-i18n";
 import { computed, markRaw, onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterLink, RouterView, useRoute } from "vue-router";
 import AccessibilityGuide from "./components/AccessibilityGuide.vue";
 import SiteHeader from "./components/SiteHeader.vue";
+import SidebarStatus from "./components/SidebarStatus.vue";
 import { Button } from "@/components/ui/button";
+import { Toaster } from "@/components/ui/sonner";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,7 +32,14 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useFeedbackMessage } from "./composables/useFeedbackMessage";
-import { listenToEvent, VOCABULARY_CHANGED } from "./composables/useTauriEvents";
+import { useCrossWindowSettingsSync } from "./composables/useCrossWindowSettingsSync";
+import {
+  listenToEvent,
+  MAIN_WINDOW_NAVIGATE,
+  VOCABULARY_CHANGED,
+} from "./composables/useTauriEvents";
+import { useSettingsNavigation } from "./composables/useSettingsNavigation";
+import type { PreferencesTab } from "./types/settings";
 import { useSettingsStore } from "./stores/useSettingsStore";
 import { useVocabularyStore } from "./stores/useVocabularyStore";
 import { captureError } from "./lib/sentry";
@@ -51,18 +64,34 @@ declare const __APP_VERSION__: string;
 const appVersion = __APP_VERSION__;
 const { t } = useI18n();
 
+// 改版側欄只留兩項；偏好設定在側欄底部，按下進入「設定模式」（側欄換成設定分類）。
+// 功能介紹 v0.17 才移除、路由保留（設定「關於」有連結）。
 const navItems = computed(() => [
-  { path: "/dashboard", label: t("mainApp.nav.dashboard"), icon: markRaw(LayoutDashboard) },
-  { path: "/history", label: t("mainApp.nav.history"), icon: markRaw(FileText) },
-  { path: "/dictionary", label: t("mainApp.nav.dictionary"), icon: markRaw(BookOpen) },
-  { path: "/settings", label: t("mainApp.nav.settings"), icon: markRaw(Settings) },
-  { path: "/guide", label: t("mainApp.nav.guide"), icon: markRaw(Lightbulb) },
+  { path: "/records", label: t("mainApp.nav.records"), icon: markRaw(AudioLines) },
+  { path: "/dictionary", label: t("mainApp.nav.words"), icon: markRaw(BookOpen) },
 ]);
 
+// 設定分類：順序照拍板 demo，各設定放哪一頁照計畫功能去向表
+const settingsTabItems: Array<{ id: PreferencesTab; icon: object }> = [
+  { id: "general", icon: markRaw(Settings) },
+  { id: "hotkey", icon: markRaw(Keyboard) },
+  { id: "ai", icon: markRaw(Sparkles) },
+  { id: "mic", icon: markRaw(Mic) },
+  { id: "advanced", icon: markRaw(SlidersHorizontal) },
+  { id: "about", icon: markRaw(Info) },
+];
+
 const route = useRoute();
+const { isInSettings, openSettings, exitSettings } = useSettingsNavigation();
+const PAGE_TITLE_KEYS: Record<string, string> = {
+  "/records": "mainApp.nav.records",
+  "/dictionary": "mainApp.nav.words",
+  "/guide": "mainApp.nav.guide",
+};
 const currentPageTitle = computed(() => {
-  const item = navItems.value.find((n) => route.path.startsWith(n.path));
-  return item?.label ?? "SayIt";
+  if (isInSettings.value) return t(`preferences.tabs.${String(route.params.tab ?? "general")}`);
+  const matched = Object.keys(PAGE_TITLE_KEYS).find((p) => route.path.startsWith(p));
+  return matched ? t(PAGE_TITLE_KEYS[matched]) : "SayIt";
 });
 
 // 必須在 app.mount() 後讀取 — setDatabaseInitError 在 bootstrap catch 中已設定
@@ -181,10 +210,28 @@ const updateButtonLabel = computed(() => {
 const isUpdateBusy = computed(() => updateState.value === "checking");
 
 
+// HUD 雙擊切整理模式等跨視窗設定變更 → 側欄狀態等即時更新
+useCrossWindowSettingsSync();
+
 const vocabularyStore = useVocabularyStore();
 let unlistenVocabularyChanged: UnlistenFn | null = null;
+let unlistenMainWindowNavigate: UnlistenFn | null = null;
+
+// ⌘, / Ctrl+,：進入設定模式（已在設定模式就不動，不打斷目前分頁）
+function handlePreferencesShortcut(event: KeyboardEvent) {
+  if (event.isComposing || event.key !== ",") return;
+  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+  event.preventDefault();
+  void openSettings();
+}
 
 onMounted(async () => {
+  window.addEventListener("keydown", handlePreferencesShortcut);
+  // macOS 應用程式選單「Settings… ⌘,」：Rust 已叫出主視窗，這裡只進入設定模式
+  unlistenMainWindowNavigate = await listenToEvent(MAIN_WINDOW_NAVIGATE, () => {
+    void openSettings();
+  });
+
   // 監聽詞彙變更（HUD 視窗 AI 新增詞彙時同步 Dashboard）
   unlistenVocabularyChanged = await listenToEvent(VOCABULARY_CHANGED, () => {
     console.log("[main-window] VOCABULARY_CHANGED received, refreshing termList");
@@ -216,6 +263,8 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  window.removeEventListener("keydown", handlePreferencesShortcut);
+  unlistenMainWindowNavigate?.();
   unlistenVocabularyChanged?.();
   if (autoCheckTimeoutId) clearTimeout(autoCheckTimeoutId);
   if (autoCheckIntervalId) clearInterval(autoCheckIntervalId);
@@ -231,14 +280,37 @@ onUnmounted(() => {
     <span data-tauri-drag-region class="text-xs font-medium text-muted-foreground select-none">SayIt - 言</span>
   </div>
 
-  <SidebarProvider class="h-screen !min-h-0 pt-9">
+  <SidebarProvider class="h-screen !min-h-0 pt-9" style="--sidebar-width: 13rem">
     <Sidebar collapsible="offcanvas">
       <SidebarHeader class="flex-row h-12 items-center gap-3 border-b border-sidebar-border px-4">
         <img src="@/assets/logo-yan.png" alt="言" class="h-7 w-auto" />
         <span class="text-base font-semibold text-sidebar-foreground tracking-wide" style="font-family: 'SF Pro Display', 'Inter', system-ui, sans-serif;">SayIt</span>
       </SidebarHeader>
       <SidebarContent>
-        <SidebarGroup>
+        <!-- 設定模式：側欄換成返回＋設定分類 -->
+        <SidebarGroup v-if="isInSettings" data-testid="settings-sidebar">
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton data-testid="exit-settings" @click="exitSettings">
+                  <ArrowLeft />
+                  <span>{{ $t("preferences.back") }}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+            <SidebarMenu class="mt-2">
+              <SidebarMenuItem v-for="item in settingsTabItems" :key="item.id">
+                <SidebarMenuButton as-child :is-active="route.params.tab === item.id">
+                  <RouterLink :to="`/settings/${item.id}`" :data-testid="`settings-tab-${item.id}`">
+                    <component :is="item.icon" />
+                    <span>{{ $t(`preferences.tabs.${item.id}`) }}</span>
+                  </RouterLink>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        <SidebarGroup v-else>
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem v-for="item in navItems" :key="item.path">
@@ -256,8 +328,19 @@ onUnmounted(() => {
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter class="border-t border-sidebar-border px-4 py-2">
-        <div class="flex items-center justify-between">
+      <SidebarFooter class="gap-3 px-3 py-3">
+        <SidebarMenu v-if="!isInSettings">
+          <SidebarMenuItem>
+            <SidebarMenuButton data-testid="open-preferences" @click="openSettings()">
+              <Settings />
+              <span>{{ $t("mainApp.nav.preferences") }}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+        <div class="border-t border-sidebar-border pt-3 px-1">
+          <SidebarStatus />
+        </div>
+        <div class="flex items-center justify-between px-1">
           <span class="text-xs text-muted-foreground">v{{ appVersion }}</span>
           <!-- 上游有新版時不顯示檢查按鈕，改顯示通知 -->
           <Button
@@ -284,8 +367,7 @@ onUnmounted(() => {
         </div>
         <p
           v-if="updateFeedback.message.value"
-          class="mt-1 text-xs"
-          :class="updateFeedback.type.value === 'success' ? 'text-primary' : 'text-destructive'"
+          class="mt-1 text-xs text-destructive"
         >
           {{ updateFeedback.message.value }}
         </p>
@@ -299,13 +381,16 @@ onUnmounted(() => {
         class="border-b border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
       >
         <p class="font-medium">{{ $t("errors.databaseInitFailed") }}</p>
-        <p class="mt-1 text-xs text-destructive/80">{{ databaseError }}</p>
+        <p class="mt-1 text-xs text-destructive">{{ databaseError }}</p>
       </div>
       <div class="flex-1 overflow-y-auto">
         <RouterView />
       </div>
     </SidebarInset>
   </SidebarProvider>
+
+  <!-- 成功類回饋（儲存、切換、刪除…）統一由這裡淡出 -->
+  <Toaster position="bottom-right" :duration="2500" />
 
   <AccessibilityGuide
     :visible="showAccessibilityGuide"

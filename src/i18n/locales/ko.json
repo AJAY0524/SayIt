@@ -26,6 +26,8 @@
       "record": "녹화",
       "systemKeyHint": "Fn, 미디어 키 등 시스템 키는 간편 모드를 사용하세요",
       "triggerMode": "트리거 모드",
+      "modeHold": "길게 누르기",
+      "modeToggle": "토글",
       "holdDescription": "길게 눌러 녹음, 놓으면 중지",
       "toggleDescription": "한 번 누르면 시작, 다시 누르면 중지",
       "updated": "트리거 키가 업데이트되었습니다",
@@ -236,16 +238,7 @@
     "totalTranscriptions": "총 사용 횟수",
     "transcriptionUnit": "회",
     "avgCharacters": "평균 글자 수",
-    "dailyQuota": "오늘 남은 무료 할당량",
     "dailyQuotaDetail": "오늘 남은 무료 할당량 상세",
-    "usageTrend": "일별 사용 추이",
-    "lastNDays": "최근 {days}일",
-    "recentTranscriptions": "최근 전사",
-    "viewAll": "전체 보기",
-    "emptyState": "음성 입력을 시작하면 통계가 여기에 표시됩니다",
-    "aiEnhanced": "AI 정리",
-    "usageCount": "사용 횟수",
-    "noRecords": "사용 기록이 없습니다",
     "quotaWhisperRequests": "Whisper {used}/{limit} 회",
     "quotaAudio": "오디오 {used}/{limit}",
     "quotaLlmRequests": "LLM {used}/{limit} 회",
@@ -264,8 +257,6 @@
     "loading": "로딩 중...",
     "noResults": "'{query}'에 해당하는 기록을 찾을 수 없습니다",
     "emptyState": "전사 기록이 없습니다. 음성 입력을 시작해보세요!",
-    "enhancedText": "정리된 텍스트",
-    "rawText": "원본 텍스트",
     "recordingLabel": "녹음:",
     "transcriptionLabel": "전사:",
     "aiLabel": "AI:",
@@ -288,6 +279,42 @@
     "reEnhanceFailed": "다시 정리하지 못했습니다. 잠시 후 다시 시도하세요",
     "reEnhanceDrift": "정리 결과가 원문에서 너무 벗어나 기존 결과를 유지했습니다"
   },
+  "records": {
+    "statToday": "오늘 {count}건 · {chars}자",
+    "statWeek": "이번 주 {chars}자",
+    "quotaLeft": "무료 한도 {pct} 남음",
+    "savedTotal": "누적 약 {time} 절약",
+    "savedHint": "분당 40자 타이핑 기준으로 말한 시간을 뺀 추정치",
+    "cumulative": "누적",
+    "today": "오늘",
+    "yesterday": "어제",
+    "retry": "다시 시도",
+    "failedHint": "녹음은 남아 있어요. 재생하거나 다시 시도할 수 있어요.",
+    "failedNoAudio": "녹음 파일이 없어 다시 시도할 수 없어요.",
+    "viewEnhanced": "정리본",
+    "viewRaw": "원문",
+    "contentVersion": "표시할 텍스트",
+    "moreActions": "더 보기",
+    "listLabel": "기록 목록. 위아래 키로 이동, Enter로 복사",
+    "selectHint": "기록을 선택하면 세부 정보가 표시돼요",
+    "copyRaw": "원문 복사",
+    "toggleDetail": "세부 정보 표시/숨기기",
+    "retryLoad": "다시 불러오기",
+    "deleted": "삭제됨",
+    "retranscribed": "다시 인식함",
+    "reEnhanced": "다시 정리함"
+  },
+  "preferences": {
+    "back": "뒤로",
+    "tabs": {
+      "general": "일반",
+      "hotkey": "단축키",
+      "ai": "받아쓰기와 정리",
+      "mic": "마이크",
+      "advanced": "고급",
+      "about": "정보"
+    }
+  },
   "dictionary": {
     "termCount": "{count} 단어",
     "inputPlaceholder": "새 단어 입력...",
@@ -295,6 +322,12 @@
     "add": "추가",
     "added": "'{term}'이(가) 추가되었습니다",
     "removed": "'{term}'이(가) 삭제되었습니다",
+    "updated": "'{from}'을(를) '{to}'(으)로 변경했습니다",
+    "searchPlaceholder": "어휘 검색…",
+    "noSearchResults": "일치하는 어휘가 없습니다",
+    "edit": "편집",
+    "save": "저장",
+    "cancel": "취소",
     "loading": "로딩 중...",
     "emptyState": "사용자 정의 단어가 없습니다. 자주 쓰는 용어를 추가하여 인식률을 높이세요",
     "termHeader": "단어",
@@ -355,8 +388,15 @@
     "commandMode": "명령",
     "targetChanged": "입력 위치가 바뀌어 붙여넣지 않음",
     "pasteBack": "원래 위치에 붙여넣기",
-    "pasteBackFailed": "원래 위치로 돌아갈 수 없습니다. 메뉴 막대의 최근 기록에서 복사하세요",
-    "cancelRecording": "녹음 취소"
+    "pasteBackFailed": "원래 위치로 돌아갈 수 없습니다. 메뉴 막대의 최근 말한 내용에서 복사하세요",
+    "cancelRecording": "녹음 취소",
+    "hud": {
+      "transcribing": "전사 중",
+      "enhancingWithMode": "정리 중 · {mode}",
+      "editing": "편집 중",
+      "pasted": "붙여넣기 완료 · {count}자",
+      "failedGoRetry": "인식 실패 · 기록에서 재시도"
+    }
   },
   "errors": {
     "databaseInitFailed": "데이터베이스 초기화에 실패했습니다. 기록을 일시적으로 사용할 수 없습니다. 앱을 다시 시작해 주세요.",
@@ -417,11 +457,10 @@
   },
   "mainApp": {
     "nav": {
-      "dashboard": "대시보드",
-      "history": "기록",
-      "dictionary": "사용자 사전",
-      "settings": "설정",
-      "guide": "기능 안내"
+      "guide": "기능 안내",
+      "records": "기록",
+      "words": "단어장",
+      "preferences": "환경설정"
     },
     "update": {
       "installFailed": "설치 실패, 수동으로 업데이트를 다운로드해주세요",
@@ -453,11 +492,17 @@
     },
     "upgradeNotice": {
       "title": "SayIt 업데이트 요약",
-      "item1": "Windows에서 Alt/Shift로 트리거해도 더 이상 C가 추가로 입력되지 않습니다. 텍스트를 선택하면 정상적으로 편집 모드로 들어가며, 붙여넣을 때 메뉴 표시줄이 열리지 않습니다",
-      "item2": "AI 정리가 더 안정적입니다. 중국어로 말해도 '차이가 너무 크다'고 잘못 판정되거나 인터페이스 언어로 번역되지 않으며, 사전에 직접 추가한 단어가 우선 적용됩니다",
-      "item3": "AI 모델 목록을 업데이트했습니다. Groq와 Gemini의 기본 모델을 최신 버전으로 바꾸었고, 선택한 모델이 지원 종료되면 같은 서비스의 대체 모델로 자동 전환됩니다. OpenAI와 Anthropic에는 더 저렴한 새 모델이 추가되었습니다",
-      "item4": "Anthropic(Claude)을 다시 사용할 수 있습니다. 이전에는 올바른 API 키인데도 '유효하지 않거나 만료됨'으로 표시되고 AI 정리가 계속 원문으로 돌아갔지만, 이제 연결 테스트와 정리가 모두 정상적으로 작동합니다",
+      "item1": "메인 창 개편: 기록 페이지에 대시보드와 기록을 합쳤습니다. 바로 검색하고 ↑↓로 고른 뒤 Enter로 복사",
+      "item2": "환경설정이 독립된 설정 모드로 바뀌었습니다: 6개 분류로 한눈에 보이고, ⌘/Ctrl+쉼표로 열고 Esc로 원래 페이지로 돌아가기",
+      "item3": "녹음 오버레이가 더 명확해졌습니다: 받아쓰는 중, 정리 중(현재 모드), 붙여 넣은 글자 수 표시. 인식에 실패하면 기록 페이지에서 다시 시도하도록 안내",
+      "item4": "메뉴 막대(Windows는 시스템 트레이) 아이콘에서 최근 5개 문장을 복사할 수 있습니다. 저장·삭제 등 완료 메시지는 오른쪽 아래에 잠깐 표시",
       "dismiss": "확인"
+    },
+    "status": {
+      "ready": "준비됨",
+      "needsApiKey": "API 키 미설정",
+      "holdToTalk": "누른 채로 말하기",
+      "pressToTalk": "눌러서 말하기 시작"
     }
   },
   "featureGuide": {
@@ -496,5 +541,10 @@
       "title": "기록",
       "description": "모든 텍스트 변환 결과가 저장됩니다. 검색, 텍스트 복사, 삭제, 녹음 재생이 가능합니다."
     }
+  },
+  "tray": {
+    "recentHint": "최근 말한 내용 · 클릭하여 복사",
+    "openMain": "SayIt 열기",
+    "quit": "SayIt 종료"
   }
 }

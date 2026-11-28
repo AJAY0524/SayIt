@@ -1,11 +1,11 @@
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { ref, watch } from "vue";
+import i18n from "../i18n";
 import type {
   TranscriptionRecord,
   DashboardStats,
   DailyQuotaUsage,
   ApiUsageRecord,
-  DailyUsageTrend,
   ChatUsageData,
 } from "../types/transcription";
 import type { TriggerMode } from "../types";
@@ -13,7 +13,6 @@ import type { TranscriptionResult } from "../types/audio";
 import type { TranscriptionCompletedPayload } from "../types/events";
 import { invoke } from "@tauri-apps/api/core";
 import { getDatabase } from "../lib/database";
-import { buildDailyUsageSeries } from "../lib/usageTrend";
 import { extractErrorMessage } from "../lib/errorUtils";
 import { captureError } from "../lib/sentry";
 import {
@@ -25,12 +24,12 @@ import {
   type EnhanceWithGuardResult,
 } from "../lib/enhancer";
 import { applyTranscriptTextTransforms } from "../lib/transcriptTextTransforms";
-import { buildRecentTrayItems, RECENT_TRAY_LIMIT } from "../lib/recentTrayItems";
 import { detectHallucination } from "../lib/hallucinationDetector";
 import { useSettingsStore } from "./useSettingsStore";
 import { useVocabularyStore } from "./useVocabularyStore";
 import {
   emitToWindow,
+  listenToEvent,
   TRANSCRIPTION_COMPLETED,
 } from "../composables/useTauriEvents";
 
@@ -44,7 +43,11 @@ export interface HistoryRetryResult {
 }
 
 const PAGE_SIZE = 20;
-const USAGE_TREND_DAYS = 14;
+
+// 選單列最近 5 句（v0.16 #6）：只取成功記錄，文字以整理後優先
+const TRAY_RECENT_LIMIT = 5;
+const TRAY_RECENT_SQL = `SELECT id, raw_text, processed_text FROM transcriptions
+  WHERE status = 'success' ORDER BY timestamp DESC LIMIT $1`;
 
 interface RawTranscriptionRow {
   id: string;
@@ -125,7 +128,10 @@ const DASHBOARD_STATS_SQL = `
   SELECT
     COUNT(*) as total_count,
     COALESCE(SUM(char_count), 0) as total_characters,
-    COALESCE(SUM(recording_duration_ms), 0) as total_recording_duration_ms
+    COALESCE(SUM(recording_duration_ms), 0) as total_recording_duration_ms,
+    COALESCE(SUM(CASE WHEN timestamp >= $1 THEN 1 ELSE 0 END), 0) as today_count,
+    COALESCE(SUM(CASE WHEN timestamp >= $1 THEN char_count ELSE 0 END), 0) as today_characters,
+    COALESCE(SUM(CASE WHEN timestamp >= $2 THEN char_count ELSE 0 END), 0) as week_characters
   FROM transcriptions
   WHERE status != 'failed'
 `;
@@ -150,17 +156,6 @@ const DAILY_QUOTA_USAGE_SQL = `
   GROUP BY api_type
 `;
 
-const DAILY_USAGE_TREND_SQL = `
-  SELECT
-    DATE(datetime(timestamp / 1000, 'unixepoch', 'localtime')) as date,
-    COUNT(*) as count,
-    COALESCE(SUM(char_count), 0) as total_chars
-  FROM transcriptions
-  WHERE timestamp >= $1 AND status != 'failed'
-  GROUP BY date
-  ORDER BY date DESC
-  LIMIT $2
-`;
 
 const UPDATE_ON_RETRY_SUCCESS_SQL = `
   UPDATE transcriptions
@@ -203,23 +198,23 @@ const DELETE_TRANSCRIPTION_SQL = `
   DELETE FROM transcriptions WHERE id = $1
 `;
 
-const SELECT_RECENT_SQL = `
-  SELECT ${TRANSCRIPTION_SELECT_COLUMNS}
-  FROM transcriptions
-  ORDER BY timestamp DESC
-  LIMIT $1
-`;
-
-/** 系統匣「最近紀錄」只列成功的紀錄，失敗或過短錄音不擠掉名額（fork 自訂） */
-const SELECT_RECENT_SUCCESS_SQL = `
-  SELECT ${TRANSCRIPTION_SELECT_COLUMNS}
-  FROM transcriptions
-  WHERE status = 'success'
-  ORDER BY timestamp DESC
-  LIMIT $1
-`;
 
 const ASSUMED_TYPING_SPEED_CHARS_PER_MIN = 40;
+
+/** 本地時間當天 00:00 的毫秒時間戳（記錄頁「今天」統計）。 */
+export function getLocalDayStartMs(now: Date): number {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+}
+
+/** 本地時間本週一 00:00 的毫秒時間戳（記錄頁「本週」統計；週一起算）。 */
+export function getLocalWeekStartMs(now: Date): number {
+  const daysSinceMonday = (now.getDay() + 6) % 7;
+  return new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() - daysSinceMonday,
+  ).getTime();
+}
 
 /** 有效轉譯語言：auto 回退到介面語言。重新辨識（原文轉換）與重新整理（#83）共用。 */
 function getEffectiveTranscriptLocale(
@@ -235,6 +230,9 @@ interface DashboardStatsRow {
   total_count: number;
   total_characters: number;
   total_recording_duration_ms: number;
+  today_count: number;
+  today_characters: number;
+  week_characters: number;
 }
 
 interface DailyQuotaUsageRow {
@@ -244,11 +242,6 @@ interface DailyQuotaUsageRow {
   billed_audio_ms: number;
 }
 
-interface DailyUsageTrendRow {
-  date: string;
-  count: number;
-  total_chars: number;
-}
 
 export const useHistoryStore = defineStore("history", () => {
   const transcriptionList = ref<TranscriptionRecord[]>([]);
@@ -351,28 +344,6 @@ export const useHistoryStore = defineStore("history", () => {
     }
   }
 
-  /**
-   * 把最近幾筆成功紀錄推給系統匣「最近紀錄」子選單（fork 自訂）。失敗只記錄，不影響主流程。
-   * 多抓一倍是為了略過空白紀錄後仍湊得滿。
-   */
-  async function syncRecentTrayMenu(): Promise<void> {
-    try {
-      const db = getDatabase();
-      const rows = await db.select<RawTranscriptionRow[]>(
-        SELECT_RECENT_SUCCESS_SQL,
-        [RECENT_TRAY_LIMIT * 2],
-      );
-      const recordList = rows.map(mapRowToRecord);
-      await invoke("set_recent_transcriptions", {
-        items: buildRecentTrayItems(recordList),
-      });
-    } catch (err) {
-      console.error(
-        `[useHistoryStore] syncRecentTrayMenu failed: ${extractErrorMessage(err)}`,
-      );
-    }
-  }
-
   async function addTranscription(record: TranscriptionRecord) {
     const db = getDatabase();
     try {
@@ -420,13 +391,15 @@ export const useHistoryStore = defineStore("history", () => {
       );
       captureError(emitErr, { source: "history", step: "add-emit" });
     }
-    void syncRecentTrayMenu();
   }
 
   const dashboardStats = ref<DashboardStats>({
     totalTranscriptions: 0,
     totalCharacters: 0,
     totalRecordingDurationMs: 0,
+    todayTranscriptions: 0,
+    todayCharacters: 0,
+    weekCharacters: 0,
     estimatedTimeSavedMs: 0,
     dailyQuotaUsage: {
       whisperRequestCount: 0,
@@ -437,25 +410,33 @@ export const useHistoryStore = defineStore("history", () => {
       vocabularyAnalysisTotalTokens: 0,
     },
   });
-  const recentTranscriptionList = ref<TranscriptionRecord[]>([]);
-  const dailyUsageTrendList = ref<DailyUsageTrend[]>([]);
 
   async function fetchDashboardStats(): Promise<DashboardStats> {
     const db = getDatabase();
+    const now = new Date();
     const [statsRows, dailyQuotaUsage] = await Promise.all([
-      db.select<DashboardStatsRow[]>(DASHBOARD_STATS_SQL),
+      db.select<DashboardStatsRow[]>(DASHBOARD_STATS_SQL, [
+        getLocalDayStartMs(now),
+        getLocalWeekStartMs(now),
+      ]),
       fetchDailyQuotaUsage(),
     ]);
     const row = statsRows[0] ?? {
       total_count: 0,
       total_characters: 0,
       total_recording_duration_ms: 0,
+      today_count: 0,
+      today_characters: 0,
+      week_characters: 0,
     };
 
     return {
       totalTranscriptions: row.total_count,
       totalCharacters: row.total_characters,
       totalRecordingDurationMs: row.total_recording_duration_ms,
+      todayTranscriptions: row.today_count,
+      todayCharacters: row.today_characters,
+      weekCharacters: row.week_characters,
       estimatedTimeSavedMs: Math.max(
         0,
         Math.round(
@@ -513,69 +494,13 @@ export const useHistoryStore = defineStore("history", () => {
     return result;
   }
 
-  async function fetchDailyUsageTrend(
-    days = USAGE_TREND_DAYS,
-  ): Promise<DailyUsageTrend[]> {
-    const db = getDatabase();
-    // SQL 查詢窗口必須與 buildDailyUsageSeries 的補零窗口對齊（同一個本地日曆區間），
-    // 否則落在「滾動 24h cutoff 但日曆區間外」的記錄會被 SQL 撈到卻被補零丟棄。
-    const endDate = new Date();
-    const startDate = new Date(
-      endDate.getFullYear(),
-      endDate.getMonth(),
-      endDate.getDate() - days + 1,
-    );
-    const rows = await db.select<DailyUsageTrendRow[]>(DAILY_USAGE_TREND_SQL, [
-      startDate.getTime(),
-      days,
-    ]);
-    const mapped = rows.map((row) => ({
-      date: row.date,
-      count: row.count,
-      totalChars: row.total_chars,
-    }));
-    return buildDailyUsageSeries(mapped, days, endDate);
-  }
 
-  async function fetchRecentTranscriptionList(
-    limit = 10,
-  ): Promise<TranscriptionRecord[]> {
-    const db = getDatabase();
-    const rows = await db.select<RawTranscriptionRow[]>(SELECT_RECENT_SQL, [
-      limit,
-    ]);
-    return rows.map(mapRowToRecord);
-  }
 
   async function refreshDashboard() {
-    const results = await Promise.allSettled([
-      fetchDashboardStats(),
-      fetchRecentTranscriptionList(10),
-      fetchDailyUsageTrend(),
-    ]);
-    if (results[0].status === "fulfilled") {
-      dashboardStats.value = results[0].value;
-    } else {
-      captureError(results[0].reason, {
-        source: "history",
-        step: "fetch-stats",
-      });
-    }
-    if (results[1].status === "fulfilled") {
-      recentTranscriptionList.value = results[1].value;
-    } else {
-      captureError(results[1].reason, {
-        source: "history",
-        step: "fetch-recent",
-      });
-    }
-    if (results[2].status === "fulfilled") {
-      dailyUsageTrendList.value = results[2].value;
-    } else {
-      captureError(results[2].reason, {
-        source: "history",
-        step: "fetch-trend",
-      });
+    try {
+      dashboardStats.value = await fetchDashboardStats();
+    } catch (err) {
+      captureError(err, { source: "history", step: "fetch-stats" });
     }
   }
 
@@ -643,7 +568,6 @@ export const useHistoryStore = defineStore("history", () => {
       );
       captureError(emitErr, { source: "history", step: "update-retry-emit" });
     }
-    void syncRecentTrayMenu();
   }
 
   async function deleteTranscription(id: string): Promise<void> {
@@ -654,7 +578,7 @@ export const useHistoryStore = defineStore("history", () => {
       transcriptionList.value = transcriptionList.value.filter(
         (r) => r.id !== id,
       );
-      void syncRecentTrayMenu();
+      void refreshTrayRecent();
     } catch (err) {
       console.error(
         `[useHistoryStore] deleteTranscription failed: ${extractErrorMessage(err)}`,
@@ -749,7 +673,9 @@ export const useHistoryStore = defineStore("history", () => {
       return { ok: false, errorKey: "history.retranscribeFailed" };
     }
     try {
-      return await retranscribeRecordUnlocked(record);
+      const result = await retranscribeRecordUnlocked(record);
+      if (result.ok) void refreshTrayRecent();
+      return result;
     } catch (err) {
       captureError(err, { source: "history", step: "retranscribe" });
       return { ok: false, errorKey: "history.retranscribeFailed" };
@@ -833,7 +759,6 @@ export const useHistoryStore = defineStore("history", () => {
       // 樂觀鎖：紀錄已被刪除或 raw_text 已被並行修改 → 放棄，不覆寫
       return { ok: false, errorKey: "history.retranscribeFailed" };
     }
-    void syncRecentTrayMenu();
 
     const updated = applyLocalRecordUpdate(record.id, {
       status: "success",
@@ -869,7 +794,9 @@ export const useHistoryStore = defineStore("history", () => {
       return { ok: false, errorKey: "history.reEnhanceFailed" };
     }
     try {
-      return await reEnhanceRecordUnlocked(record);
+      const result = await reEnhanceRecordUnlocked(record);
+      if (result.ok) void refreshTrayRecent();
+      return result;
     } catch (err) {
       captureError(err, { source: "history", step: "reenhance" });
       return { ok: false, errorKey: "history.reEnhanceFailed" };
@@ -903,6 +830,7 @@ export const useHistoryStore = defineStore("history", () => {
           vocabularyTermList: termList.length > 0 ? termList : undefined,
           modelId: settingsStore.selectedLlmModelId,
           transcriptLocale: getEffectiveTranscriptLocale(settingsStore),
+          promptLocale: settingsStore.getAiPromptLocale(),
         },
       );
     } catch (err) {
@@ -941,7 +869,6 @@ export const useHistoryStore = defineStore("history", () => {
       // 樂觀鎖：紀錄已被刪除或 raw_text 已被並行修改（整理結果基於舊原文）→ 放棄
       return { ok: false, errorKey: "history.reEnhanceFailed" };
     }
-    void syncRecentTrayMenu();
 
     const updated = applyLocalRecordUpdate(record.id, {
       processedText: enhanceResult.text,
@@ -951,6 +878,51 @@ export const useHistoryStore = defineStore("history", () => {
     return { ok: true, record: updated };
   }
 
+  // 「查詢 → 送 Rust」整段串行：較早的查詢若晚到，會把剛刪掉的句子放回選單
+  let trayRefreshQueue: Promise<void> = Promise.resolve();
+
+  /** 查最近 5 筆成功記錄交給 Rust 重建選單列選單（主視窗是 DB owner，只在主視窗呼叫） */
+  function refreshTrayRecent(): Promise<void> {
+    trayRefreshQueue = trayRefreshQueue.then(syncTrayRecentOnce);
+    return trayRefreshQueue;
+  }
+
+  async function syncTrayRecentOnce(): Promise<void> {
+    try {
+      const rows = await getDatabase().select<
+        Array<{ id: string; raw_text: string; processed_text: string | null }>
+      >(TRAY_RECENT_SQL, [TRAY_RECENT_LIMIT]);
+      const t = i18n.global.t;
+      await invoke("update_tray_recent", {
+        items: rows.map((row) => ({ id: row.id, text: row.processed_text ?? row.raw_text })),
+        labels: {
+          recentHint: t("tray.recentHint"),
+          openMain: t("tray.openMain"),
+          quit: t("tray.quit"),
+        },
+      });
+    } catch (err) {
+      captureError(err, { source: "history", step: "tray-recent" });
+    }
+  }
+
+  /**
+   * 主視窗啟動時呼叫一次：先刷新，之後在 HUD 新增／重送成功（TRANSCRIPTION_COMPLETED）與切語系時刷新；
+   * 刪除、重新辨識、重新整理由各自的 store action 刷新。掛在 store 層，不綁記錄頁元件。
+   */
+  async function startTrayRecentSync(): Promise<void> {
+    await listenToEvent(TRANSCRIPTION_COMPLETED, () => {
+      void refreshTrayRecent();
+    });
+    watch(
+      () => i18n.global.locale.value,
+      () => {
+        void refreshTrayRecent();
+      },
+    );
+    await refreshTrayRecent();
+  }
+
   return {
     transcriptionList,
     isLoading,
@@ -958,9 +930,6 @@ export const useHistoryStore = defineStore("history", () => {
     hasMore,
     currentOffset,
     dashboardStats,
-    recentTranscriptionList,
-    dailyUsageTrendList,
-    usageTrendDays: USAGE_TREND_DAYS,
     fetchTranscriptionList,
     searchTranscriptionList,
     resetAndFetch,
@@ -969,16 +938,16 @@ export const useHistoryStore = defineStore("history", () => {
     updateTranscriptionOnRetrySuccess,
     addApiUsage,
     fetchDashboardStats,
-    fetchRecentTranscriptionList,
     refreshDashboard,
     clearAllAudioFilePath,
     clearAudioFilePathByIdList,
     deleteTranscription,
-    syncRecentTrayMenu,
     deleteAllRecordingFiles,
     retryingId,
     retryingAction,
     retranscribeRecord,
     reEnhanceRecord,
+    refreshTrayRecent,
+    startTrayRecentSync,
   };
 });
