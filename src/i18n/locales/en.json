@@ -387,7 +387,7 @@
     "modeSwitched": "Switched to {mode} mode",
     "commandMode": "Command",
     "pastedBack": "Pasted back to original field",
-    "pasteBackUnavailable": "Couldn't return to the original field — not pasted",
+    "pasteBackUnavailable": "Couldn't paste back",
     "copy": "Copy",
     "copied": "Copied",
     "cancelRecording": "Cancel recording",

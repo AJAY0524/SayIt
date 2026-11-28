@@ -387,7 +387,7 @@
     "modeSwitched": "已切换至{mode}模式",
     "commandMode": "指令",
     "pastedBack": "已贴回原处",
-    "pasteBackUnavailable": "无法切回原位置，尚未粘贴",
+    "pasteBackUnavailable": "无法贴回原处",
     "copy": "复制",
     "copied": "已复制",
     "cancelRecording": "取消录音",

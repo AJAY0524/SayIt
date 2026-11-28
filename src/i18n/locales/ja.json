@@ -387,7 +387,7 @@
     "modeSwitched": "{mode}モードに切り替えました",
     "commandMode": "コマンド",
     "pastedBack": "元の場所に貼り付けました",
-    "pasteBackUnavailable": "元の場所に戻れず未貼り付け",
+    "pasteBackUnavailable": "元の場所に貼り戻せません",
     "copy": "コピー",
     "copied": "コピー済み",
     "cancelRecording": "録音をキャンセル",

@@ -387,7 +387,7 @@
     "modeSwitched": "{mode} 모드로 전환되었습니다",
     "commandMode": "명령",
     "pastedBack": "원래 위치에 붙여넣음",
-    "pasteBackUnavailable": "원래 위치로 돌아갈 수 없어 붙여넣지 않음",
+    "pasteBackUnavailable": "원래 위치에 붙여넣을 수 없음",
     "copy": "복사",
     "copied": "복사됨",
     "cancelRecording": "녹음 취소",
